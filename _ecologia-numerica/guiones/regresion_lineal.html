@@ -147,13 +147,78 @@ $(document).ready(function () {
 <h3>Forma matricial de las ecuaciones.</h3>
 <p><span class="math display">\[
  y = X\beta + e
-\]</span> ### Minimizar la diferencia la suma de los cuadrados de los errores.</p>
+\]</span> Donde:</p>
 <p><span class="math display">\[
- min([y - \hat{y}]'[y - \hat{y}])
+y = \left[ 
+\begin{array}{c}
+y_1 \\
+y_2 \\
+\vdots \\
+y_i \\
+\vdots \\
+y_n \\
+\end{array} 
+\right] 
+ \qquad
+X =  \left[ 
+\begin{array}{cc}
+1 &amp; x_1 \\
+1 &amp; x_2 \\
+\vdots &amp; \vdots \\
+1 &amp; x_i \\
+\vdots &amp; \vdots \\
+1 &amp; x_n \\
+\end{array} 
+\right] 
+\qquad
+\beta = \left[
+\begin{array}{c}
+\beta_0 \\
+\beta_1
+\end{array}
+\right]
+\quad
+e = \left[ 
+\begin{array}{c}
+e_1 \\
+e_2 \\
+\vdots \\
+e_i \\
+\vdots \\
+e_n \\
+\end{array} 
+\right] 
+\]</span></p>
+</div>
+<div id="minimizar-la-diferencia-la-suma-de-los-cuadrados-de-los-errores." class="section level3">
+<h3>Minimizar la diferencia la suma de los cuadrados de los errores.</h3>
+<p>Se denomina error o residual a la siguiente diferencia:</p>
+<p><span class="math display">\[
+ r_i = y_i - \hat{y}_i
+\]</span></p>
+<p>El vector de residuales se define por lo tanto como:</p>
+<p><span class="math display">\[
+r = y - \hat{y} = \left[ 
+  \begin{array}{c}
+  y_1 - \hat{y}_1 \\
+  y_2 - \hat{y}_2 \\
+  \vdots \\
+  y_i - \hat{y}_i \\
+  \vdots \\
+  y_n - \hat{y}_n \\
+  \end{array}
+\right]
+\]</span> Se minimiza entonces la suma de cuadrador de los errores.</p>
+<p><span class="math display">\[
+ min([y - \hat{y}]^T[y - \hat{y}]) \qquad o \qquad min([y - \hat{y}]'[y - \hat{y}])
 \]</span> La solución a esta optimización es la siguiente ecuación matricial.</p>
 <p><span class="math display">\[
  X'y = X'X\beta
+\]</span> Esta ecuación es equivalente a:</p>
+<p><span class="math display">\[
+ X^Ty = X^TX\beta
 \]</span></p>
+<p>En donde tanto el operador <span class="math inline">\(^T\)</span> como el operador <span class="math inline">\('\)</span> es la transpuesta.</p>
 </div>
 </div>
 
