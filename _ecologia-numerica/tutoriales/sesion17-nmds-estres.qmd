@@ -1,0 +1,492 @@
+---
+title: "¿Cuánto se deforma un mapa de comunidades?"
+subtitle: "Sesión 17 · NMDS, evaluación del estrés y elección entre PCoA y NMDS"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si solo exigimos que el mapa respete el **orden** de las distancias (los más parecidos, más cerca), ¿ganamos algo? ¿Y cómo sabemos si el mapa es confiable?
+
+**Al terminar podrás:**
+
+1. Explicar qué conserva un NMDS y qué mide el estrés, calculándolo a mano.
+2. Ajustar un NMDS con `metaMDS`, comprobar que la solución es estable y leer el diagrama de Shepard.
+3. Elegir el número de dimensiones, y elegir entre PCoA y NMDS, con argumentos y no por costumbre.
+
+**Lecturas.** Principal: Dexter et al. (2018), *Limnology and Oceanography: Methods* 16: 434–443. Apoyo: L&L (2012) 9.4; NEwR (2018) 5.6; Hui et al. (2015) y Niku et al. (2019) para alternativas basadas en modelos.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Estrés a mano, 25 min · NMDS del Doubs y de las dunas, 45 min · Taller con tu subconjunto, 35 min · Cierre, 5 min.
+:::
+
+::: {.callout-note appearance="simple"}
+## Entrega: Trabajo 2
+
+El Trabajo 2 se entrega en esta sesión: agrupamiento y ordenación no restringida, con comparación e interpretación. Usa el mismo tramo del río de las sesiones 14 a 16 y reúne lo que hiciste en ellas y en las sesiones 12 y 13. El taller de hoy es la última pieza.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(vegan)     # metaMDS, monoMDS, vegdist
+library(ggplot2)
+library(ggrepel)   # etiquetas que no se enciman
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+El PCoA de la sesión 16 intenta conservar el **valor** de las distancias. Pero ¿qué significa que dos comunidades estén a 0.62 de Bray-Curtis y no a 0.58? Muchas veces solo nos atrevemos a afirmar algo más modesto: que A se parece más a B que a C.
+
+El escalamiento multidimensional no métrico (NMDS) toma esa idea en serio. Busca un mapa, en el número de dimensiones que tú fijes, en el que el **orden** de las distancias sea el mismo que el de las disimilitudes originales. El desajuste que queda se llama **estrés**.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Si elevo al cubo todas las disimilitudes de una matriz, sus valores cambian mucho, pero su orden no. ¿Cambiará el mapa de un PCoA? ¿Y el de un NMDS?
+
+> PCoA:
+>
+> NMDS:
+:::
+
+# El estrés, a mano
+
+Tomemos cuatro sitios y un mapa candidato de una sola dimensión, es decir, los sitios puestos sobre una línea.
+
+```{r}
+#| label: juguete
+pares <- c("A-B", "A-C", "A-D", "B-C", "B-D", "C-D")
+disimilitud <- c(0.2, 0.5, 0.9, 0.4, 0.7, 0.3)
+
+mapa <- c(A = 0, B = 1, C = 4, D = 6)      # posiciones sobre una línea
+en_mapa <- as.vector(dist(mapa))           # distancias en el mapa
+
+tabla <- data.frame(pares, disimilitud, en_mapa)
+tabla <- tabla[order(tabla$disimilitud), ]
+tabla
+```
+
+La tabla está ordenada de los más parecidos a los más distintos. Si el mapa fuera perfecto, la columna `en_mapa` subiría siempre o se mantendría, sin bajar nunca.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Recorre la columna `en_mapa` de arriba abajo. ¿En qué fila se rompe el orden?
+
+> Mi respuesta:
+:::
+
+No se rompe: 1, 2, 3, 4, 5, 6. Este mapa tiene estrés cero, aunque sus distancias no sean proporcionales a las disimilitudes. Ahora movamos el sitio D de 6 a 4.5:
+
+```{r}
+#| label: juguete-estres
+mapa["D"] <- 4.5
+tabla$en_mapa <- as.vector(dist(mapa))[order(disimilitud)]
+
+# La mejor curva que nunca baja (regresión monótona)
+tabla$ajustada <- isoreg(tabla$en_mapa)$yf
+tabla
+
+estres <- sqrt(sum((tabla$en_mapa - tabla$ajustada)^2) / sum(tabla$en_mapa^2))
+round(estres, 3)
+```
+
+Ahora el orden se rompe dos veces: C-D (disimilitud 0.3) queda más cerca que A-B (0.2), y B-D (0.7) queda más cerca que A-C (0.5). La regresión monótona reemplaza cada pareja invertida por su promedio, y el **estrés** resume cuánto hubo que corregir en relación con el tamaño del mapa.
+
+El NMDS hace esto miles de veces: mueve los sitios un poco, recalcula el estrés y se queda con los movimientos que lo bajan.
+
+::: {.callout-warning}
+## El estrés no es varianza explicada
+
+Un estrés de 0.10 **no** significa que el mapa explique el 90 %. Es una medida de deformación. Un NMDS tampoco tiene valores propios ni porcentajes por eje, y no se deben inventar.
+:::
+
+# Los peces del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+# El sitio 8 no tiene peces: se retira de ambas tablas, como en la sesión 10.
+peces <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+dim(peces)
+```
+
+## Un mapa que depende de dónde se empieza
+
+El algoritmo parte de una posición al azar y baja. Como quien desciende de una montaña con niebla, puede quedarse en un valle que no es el más bajo.
+
+```{r}
+#| label: fig-arranques
+#| fig-cap: "Estrés final de 50 NMDS del mismo dato, cada uno con un inicio al azar distinto."
+#| fig-width: 7
+#| fig-height: 3.5
+d_bray <- vegdist(peces, method = "bray")
+set.seed(17)
+finales <- replicate(50, monoMDS(d_bray, y = matrix(rnorm(2 * nrow(peces)), ncol = 2), k = 2)$stress)
+round(range(finales), 3)
+
+ggplot(data.frame(finales), aes(finales)) +
+  geom_histogram(binwidth = 0.004, fill = viridisLite::viridis(1, begin = 0.4), colour = "white") +
+  labs(x = "Estrés final", y = "Número de inicios")
+```
+
+Los mismos datos dan mapas con estrés muy distinto. Por eso un solo inicio no basta. `metaMDS()` prueba muchos y avisa si encontró la misma mejor solución más de una vez.
+
+```{r}
+#| label: nmds
+set.seed(17)
+nmds <- metaMDS(peces, distance = "bray", k = 2, trymax = 100, trace = 0)
+nmds
+```
+
+Busca la línea *"Best solution was repeated"*. Si dice que se repitió al menos una vez, la solución es estable. Si dice que no se repitió, aumenta `trymax`. El estrés es 0.074.
+
+```{r}
+#| label: fig-nmds
+#| fig-cap: "NMDS de los peces del Doubs con Bray-Curtis (k = 2)."
+#| fig-width: 9
+#| fig-height: 6.5
+sit <- data.frame(scores(nmds, display = "sites"), km = ambiente$das)
+esp <- data.frame(scores(nmds, display = "species"))
+
+ggplot(sit, aes(NMDS1, NMDS2)) +
+  geom_text_repel(data = esp, aes(label = rownames(esp)), colour = "firebrick",
+                  fontface = "italic", size = 3, max.overlaps = Inf, segment.colour = "grey80") +
+  geom_point(aes(colour = km), size = 2.5) +
+  geom_text_repel(aes(label = rownames(sit)), size = 3, max.overlaps = Inf,
+                  segment.colour = "grey70") +
+  annotate("text", x = -Inf, y = -Inf, hjust = -0.1, vjust = -1,
+           label = sprintf("Estrés = %.3f", nmds$stress)) +
+  scale_colour_viridis_c(name = "km desde\nla fuente") +
+  coord_equal()
+```
+
+El patrón ya es conocido: el río de un extremo al otro y el tramo 23 a 25 aparte. Los ejes no tienen porcentajes, así que lo que se interpreta son las **posiciones relativas** y no cada eje por separado. El gráfico debe llevar siempre el estrés, el número de dimensiones y la distancia usada.
+
+## El diagrama de Shepard
+
+Compara cada disimilitud original con la distancia en el mapa. Es la mejor forma de ver **dónde** falla un mapa.
+
+```{r}
+#| label: fig-shepard
+#| fig-cap: "Diagramas de Shepard del PCoA y del NMDS en dos dimensiones. La línea es la regresión monótona."
+#| fig-width: 9
+#| fig-height: 4.2
+pcoa <- cmdscale(d_bray, k = 2)
+
+shepard <- function(puntos, metodo) {
+  s <- data.frame(metodo, d = as.vector(d_bray), mapa = as.vector(dist(puntos)))
+  s <- s[order(s$d, s$mapa), ]
+  s$curva <- isoreg(s$mapa)$yf
+  s
+}
+pares_mapa <- rbind(shepard(pcoa, "PCoA"), shepard(nmds$points, "NMDS"))
+
+ggplot(pares_mapa, aes(d, mapa)) +
+  geom_point(alpha = 0.35, colour = viridisLite::viridis(1, begin = 0.4)) +
+  geom_step(aes(y = curva), colour = "firebrick", linewidth = 0.8) +
+  facet_wrap(~metodo, scales = "free_y") +
+  labs(x = "Bray-Curtis original", y = "Distancia en el mapa")
+```
+
+En el NMDS los puntos abrazan la curva; en el PCoA se dispersan más. Mira la columna de puntos en Bray-Curtis = 1: son los pares que no comparten ninguna especie. Para el dato todos son "igual de distintos", pero el NMDS puede ponerlos a distancias diferentes. Eso le permite estirar un gradiente largo.
+
+```{r}
+#| label: comparar-metodos
+calcular_estres <- function(s) sqrt(sum((s$mapa - s$curva)^2) / sum(s$mapa^2))
+por_metodo <- split(pares_mapa, pares_mapa$metodo)
+round(rbind(
+  estres   = sapply(por_metodo, calcular_estres),
+  spearman = sapply(por_metodo, function(s) cor(s$d, s$mapa, method = "spearman"))
+), 3)
+```
+
+Nuestra fórmula a mano da 0.074 para el NMDS, lo mismo que informa `metaMDS()`.
+
+## La prueba del cubo
+
+```{r}
+#| label: cubo
+# Suma de cuadrados tras superponer dos mapas: 0 = iguales, 1 = nada en común.
+diferencia <- function(a, b) procrustes(a, b, symmetric = TRUE)$ss
+
+set.seed(17)
+nmds_cubo <- metaMDS(d_bray^3, k = 2, trymax = 100, trace = 0)
+pcoa_cubo <- cmdscale(d_bray^3, k = 2)
+
+round(c(NMDS = diferencia(nmds$points, nmds_cubo$points),
+        PCoA = diferencia(pcoa, pcoa_cubo)), 3)
+```
+
+El NMDS no se inmuta: solo usa el orden. El PCoA cambia. Compara con tu primera predicción.
+
+# ¿Qué estrés es aceptable?
+
+Las reglas que circulan (menos de 0.05 excelente, 0.10 bueno, 0.20 aceptable con cuidado, más de 0.30 inservible) son una orientación. Dexter et al. (2018) recuerdan que el estrés aumenta con el número de sitios, así que un mismo umbral no sirve para 15 y para 300 parcelas. Proponen preguntar otra cosa: **¿es este estrés menor que el de una comunidad sin estructura?**
+
+Lo hacemos con las 20 parcelas de `dune`. Primero, cuántas dimensiones:
+
+```{r}
+#| label: fig-dimensiones
+#| fig-cap: "Estrés según el número de dimensiones para la vegetación de dunas."
+#| fig-width: 6.5
+#| fig-height: 3.5
+data(dune)
+data(dune.env)
+estres_k <- sapply(1:5, function(k) {
+  set.seed(17)
+  metaMDS(dune, k = k, trymax = 100, trace = 0)$stress
+})
+round(estres_k, 3)
+
+ggplot(data.frame(k = 1:5, estres = estres_k), aes(k, estres)) +
+  geom_line(colour = "grey60") +
+  geom_point(size = 3, colour = viridisLite::viridis(1, begin = 0.4)) +
+  labs(x = "Número de dimensiones (k)", y = "Estrés")
+```
+
+El estrés siempre baja al agregar dimensiones. Buscamos el punto donde deja de bajar mucho: aquí, dos dimensiones (0.118) son un buen compromiso.
+
+Ahora, la comparación con el azar. Barajamos cada especie entre las parcelas, lo que destruye las asociaciones y conserva las abundancias de cada especie:
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿El estrés de las comunidades barajadas será mayor, menor o parecido a 0.118? ¿Por qué?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-nulo
+#| fig-cap: "Estrés de 99 comunidades sin estructura (barras) y estrés observado en las dunas (línea)."
+#| fig-width: 7
+#| fig-height: 3.5
+estres_minimo <- function(tabla, k = 2, inicios = 10) {
+  d <- vegdist(tabla, method = "bray")
+  min(replicate(inicios, monoMDS(d, y = matrix(rnorm(k * nrow(tabla)), ncol = k), k = k)$stress))
+}
+
+set.seed(17)
+observado <- estres_minimo(dune, inicios = 50)
+nulo <- replicate(99, estres_minimo(apply(dune, 2, sample)))
+
+ggplot(data.frame(nulo), aes(nulo)) +
+  geom_histogram(binwidth = 0.008, fill = "grey70", colour = "white") +
+  geom_vline(xintercept = observado, colour = "firebrick", linewidth = 1) +
+  labs(x = "Estrés", y = "Comunidades barajadas")
+
+c(observado = round(observado, 3),
+  minimo_nulo = round(min(nulo), 3),
+  p = (sum(nulo <= observado) + 1) / (length(nulo) + 1))
+```
+
+Ninguna de las 99 comunidades barajadas llega a un estrés tan bajo como el real. El mapa de las dunas muestra una estructura que el azar no produce. Es la misma lógica de la prueba por permutación de la sesión 5.
+
+```{r}
+#| label: fig-dunas
+#| fig-cap: "NMDS de la vegetación de dunas (Bray-Curtis, k = 2). El color y la forma indican el manejo."
+#| fig-width: 7.5
+#| fig-height: 5
+set.seed(17)
+nmds_dune <- metaMDS(dune, k = 2, trymax = 100, trace = 0)
+parcelas <- data.frame(scores(nmds_dune, display = "sites"), manejo = dune.env$Management)
+
+ggplot(parcelas, aes(NMDS1, NMDS2)) +
+  geom_point(aes(colour = manejo, shape = manejo), size = 3) +
+  geom_text_repel(aes(label = rownames(parcelas)), size = 3) +
+  scale_colour_viridis_d(end = 0.85, name = "Manejo") +
+  scale_shape_discrete(name = "Manejo") +
+  coord_equal() +
+  labs(subtitle = sprintf("Estrés = %.3f", nmds_dune$stress))
+```
+
+El manejo no entró en el cálculo; solo lo usamos para colorear. Que los colores se agrupen sugiere una relación, pero no la prueba. Para eso está la PERMANOVA (sesión 22).
+
+# ¿PCoA o NMDS?
+
+| | PCoA | NMDS |
+|---|---|---|
+| Conserva | Los valores de las distancias | Solo su orden |
+| Solución | Única y exacta | Aproximada, depende del inicio |
+| Ejes | Ordenados, con porcentaje | Sin porcentaje; `metaMDS` solo los rota |
+| Número de ejes | Se decide después de calcular | Se fija antes; cambiar `k` cambia el mapa |
+| Úsalo si | Vas a seguir con otros análisis (db-RDA) o te importan las distancias | Necesitas una figura en dos dimensiones y el PCoA pediría tres o cuatro |
+
+(Resumido de NEwR, 5.6.3.)
+
+# Taller: tu propio tramo del río
+
+Cada estudiante trabaja con 20 de los 29 sitios con peces. Es el mismo tramo de las sesiones 14 a 16.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 20)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]   # quita especies ausentes en tu tramo
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+dim(mis_peces)
+```
+
+**Pregunta 1 (predicción).** Con menos sitios, ¿esperas un estrés mayor o menor que 0.074? Justifícalo antes de calcular.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Ajusta el NMDS de tu tramo, comprueba que la mejor solución se repitió y dibuja el mapa con su estrés.
+
+```{r}
+#| label: taller-nmds
+set.seed(mi_documento %% .Machine$integer.max)
+mi_nmds <- metaMDS(mis_peces, distance = "bray", k = 2, trymax = 100, trace = 0)
+mi_nmds
+
+# Completa: el mapa y el diagrama de Shepard.
+```
+
+**Pregunta 3 (diagnóstico).** `goodness(mi_nmds)` da un valor por sitio; los más altos son los peor ubicados. ¿Cuál es el tuyo? Mira sus especies y explica por qué al mapa le cuesta ponerlo.
+
+```{r}
+#| label: taller-goodness
+ajuste <- setNames(goodness(mi_nmds), rownames(mis_peces))
+round(sort(ajuste, decreasing = TRUE), 3)[1:5]
+```
+
+> Respuesta:
+
+**Pregunta 4 (comparación con el azar).** Usa `estres_minimo()` para comparar el estrés de tu tramo con el de 99 versiones barajadas. Si al barajar algún sitio queda sin especies, dilo y explica cómo lo resolviste.
+
+```{r}
+#| label: taller-nulo
+# Calcula aquí.
+```
+
+> Respuesta:
+
+**Pregunta 5 (síntesis y terreno).** Ya viste el mismo tramo con PCA ambiental, CA, PCA sobre Hellinger, PCoA y NMDS. ¿Qué patrón aparece en todos? ¿Cuál aparece solo en uno? ¿Qué figura pondrías en un artículo o en tu tesis, y por qué esa?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega ordenó la vegetación de las dunas y escribió: *"El NMDS en una dimensión, con un estrés de 0.29, explica el 71 % de la variación. Las parcelas se ordenan a lo largo de un único gradiente, así que las que quedan juntas en la línea, como la 4 y la 19, tienen vegetación casi idéntica."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "NMDS del colega (no lo uses como modelo)."
+#| fig-width: 8
+#| fig-height: 2.6
+nmds_colega <- metaMDS(dune, k = 1, try = 1, trymax = 1, trace = 0)
+round(nmds_colega$stress, 2)
+
+linea <- data.frame(posicion = nmds_colega$points[, 1], parcela = rownames(dune))
+ggplot(linea, aes(posicion, 0)) +
+  geom_hline(yintercept = 0, colour = "grey70") +
+  geom_point(size = 2, colour = "grey30") +
+  geom_text_repel(aes(label = parcela), direction = "y", size = 3.3, max.overlaps = Inf) +
+  scale_y_continuous(NULL, breaks = NULL, limits = c(-1, 1)) +
+  labs(x = "NMDS1")
+```
+
+**Pregunta 6.** Hay al menos **tres** errores: uno en cómo ajustó el modelo, uno en cómo leyó el estrés y uno en la conclusión sobre las parcelas. Explica cada uno en una o dos frases. Para el tercero, busca la disimilitud de Bray-Curtis real entre las parcelas 4 y 19 y muestra sus especies. Luego corrige el análisis.
+
+```{r}
+#| label: analisis-corregido
+# Pista: as.matrix(vegdist(dune))["4", "19"]
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Sitios sin especies | Retirar el sitio 8 | | |
+| Distancia | | | |
+| Número de dimensiones (k) | | | |
+| Número de inicios (`trymax`) y semilla | | | |
+| Criterio para aceptar el estrés | | | |
+| PCoA o NMDS para la figura final | | | |
+
+# Cierre
+
+- El NMDS conserva el orden de las disimilitudes, no su valor. El estrés mide cuánto se deformó ese orden.
+- El estrés no es varianza explicada y depende del número de sitios y de dimensiones. Compararlo con comunidades barajadas dice más que un umbral fijo.
+- Un NMDS se ajusta con muchos inicios, y se informa la distancia, `k`, el estrés y si la solución se repitió.
+- Ningún método de ordenación es "el correcto". Un patrón que aparece en varios merece más confianza.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu mapa y su diagrama de Shepard, y responder una pregunta como estas: ¿qué le pasaría a tu mapa si usaras la raíz cuadrada de Bray-Curtis? ¿Y si pidieras tres dimensiones? ¿Por qué no puedes decir cuánto "explica" tu primer eje?
+:::
+
+**Próxima sesión (18).** Análisis de redundancia (RDA): hasta aquí buscamos patrones; ahora los explicamos con variables ambientales.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Sección 5.6.
+- Dexter, E., Rollwagen-Bollens, G. y Bollens, S. M. (2018). The trouble with stress: A flexible method for the evaluation of nonmetric multidimensional scaling. *Limnology and Oceanography: Methods* 16: 434–443. <https://doi.org/10.1002/lom3.10257>
+- Hui, F. K. C. et al. (2015). Model-based approaches to unconstrained ordination. *Methods in Ecology and Evolution* 6: 399–411. <https://doi.org/10.1111/2041-210X.12236>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 9.4.
+- Niku, J. et al. (2019). gllvm: Fast analysis of multivariate abundance data with generalized linear latent variable models in R. *Methods in Ecology and Evolution* 10: 2173–2182. <https://doi.org/10.1111/2041-210X.13303>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

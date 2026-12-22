@@ -1,0 +1,413 @@
+---
+title: "¿Qué hay dentro de una tabla de sitios por especies?"
+subtitle: "Sesión 2 · La matriz ecológica: sitios, especies y ambiente"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Más de la mitad de las celdas de una tabla de especies suelen ser ceros. ¿Qué nos está diciendo cada uno?
+
+**Al terminar podrás:**
+
+1. Convertir una libreta de campo en una matriz de sitios × especies.
+2. Explorar una matriz ecológica: ceros, frecuencia de las especies, riqueza y mapas.
+3. Verificar que las tablas de especies y ambiente estén alineadas y en unidades conocidas antes de analizarlas.
+
+**Lecturas.** Principal: Zuur, Ieno y Elphick (2010), *Methods in Ecology and Evolution* 1: 3–14. Apoyo: L&L (2012) 1.0 y 2.1; NEwR (2018) 2.2.1 a 2.2.3; TEA (2018) cap. 2.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · De la libreta a la matriz, 30 min · Doubs, 50 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre en Positron el proyecto que creaste en la sesión 1 y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)   # gráficos
+library(tidyr)     # pasar tablas de formato ancho a largo
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Casi todo el curso parte de dos tablas que comparten las filas:
+
+- **Y**, sitios × especies: qué organismos hay y cuántos.
+- **X**, sitios × variables ambientales: cómo es el lugar.
+
+La pregunta de fondo es siempre la misma: ¿qué relación hay entre las dos? Pero antes de relacionarlas hay que conocerlas. Zuur y colaboradores (2010) muestran que muchos errores publicados se habrían evitado con unos pocos gráficos exploratorios.
+
+La misma tabla se puede leer en dos direcciones. Comparar **filas** (¿se parecen estos sitios?) se llama modo **Q**. Comparar **columnas** (¿aparecen juntas estas especies?) se llama modo **R**.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Imagina una tabla con 30 sitios de un río y las 27 especies de peces de la cuenca. ¿Qué porcentaje de las celdas crees que será cero?
+
+> Mi predicción:
+:::
+
+# Intuición: de la libreta a la matriz
+
+## La libreta de campo
+
+En campo se anota lo que se ve, una línea por observación. Nadie anota lo que **no** vio.
+
+```{r}
+#| label: libreta
+libreta <- data.frame(
+  sitio     = c("Q1", "Q1", "Q2", "Q2", "Q2", "Q4"),
+  especie   = c("trucha", "capitan", "trucha", "sabaleta", "capitan", "sabaleta"),
+  individuos = c(5, 2, 1, 4, 3, 7)
+)
+libreta
+```
+
+Este es el formato **largo**. Los métodos multivariados necesitan el formato **ancho**: una fila por sitio y una columna por especie.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Al pasar a formato ancho, ¿cuántas filas y columnas tendrá la matriz? ¿Cuántos ceros aparecerán que nadie escribió en la libreta?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: ancho
+xtabs(individuos ~ sitio + especie, data = libreta)
+```
+
+Aparecieron tres ceros. Son ceros que R **dedujo**: la combinación no estaba en la libreta. Y hay un problema más grave. El equipo también muestreó la quebrada Q3 y no encontró peces. Como no hubo nada que anotar, Q3 **desapareció**.
+
+```{r}
+#| label: ancho-completo
+libreta$sitio <- factor(libreta$sitio, levels = c("Q1", "Q2", "Q3", "Q4"))
+xtabs(individuos ~ sitio + especie, data = libreta)
+```
+
+::: {.callout-warning}
+## Cero no es lo mismo que NA
+
+Un **0** dice "muestreé y no la encontré". Un **NA** dice "no sé, no muestreé o se perdió el dato". Cambiar uno por otro altera promedios, riquezas y distancias. Y ni siquiera el 0 garantiza que la especie falte: puede estar y no haber sido detectada.
+:::
+
+# El río Doubs en tres tablas
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces       <- leer("peces.csv")
+ambiente    <- leer("ambientales.csv")
+localidades <- leer("localidades.csv")
+
+rbind(peces = dim(peces), ambiente = dim(ambiente), localidades = dim(localidades))
+```
+
+## ¿Las tablas están alineadas?
+
+La fila 5 de `peces` y la fila 5 de `ambiente` deben ser el **mismo sitio**. R no lo verifica por ti.
+
+```{r}
+#| label: alineadas
+identical(rownames(peces), rownames(ambiente))
+identical(rownames(peces), rownames(localidades))
+```
+
+Escribe esta comprobación en todos tus análisis. En la sección 6 verás qué pasa cuando falta.
+
+## ¿En qué unidades están los datos?
+
+```{r}
+#| label: unidades-crudas
+ambiente[c(1, 10, 23), ]
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Según la descripción del archivo, `oxy` es el oxígeno disuelto en mg/L. El agua dulce fría, en equilibrio con el aire, tiene entre 10 y 14 mg/L. ¿Qué opinas del valor del sitio 1?
+
+> Mi respuesta:
+:::
+
+Un río con 122 mg/L de oxígeno no existe. El archivo guarda varias columnas **multiplicadas por 10 o por 100** para no usar decimales, y la descripción de las variables no lo dice. Al comparar con la tabla de unidades de NEwR (tabla 1.1), las corregimos:
+
+```{r}
+#| label: unidades
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+ambiente[c(1, 10, 23), ]
+```
+
+| Variable | Significado | Unidad después de corregir |
+|---|---|---|
+| `das` | Distancia al nacimiento | km |
+| `alt` | Altitud | m s. n. m. |
+| `slo` | Pendiente, **ya transformada con logaritmo** | sin unidad |
+| `flo` | Caudal mínimo promedio | m³/s |
+| `pH` | pH | sin unidad |
+| `har` | Dureza (calcio) | mg/L |
+| `pho`, `nit`, `amm` | Fosfato, nitrato, amonio | mg/L |
+| `oxy` | Oxígeno disuelto | mg/L |
+| `bdo` | Demanda biológica de oxígeno | mg/L |
+
+La pendiente es el otro engaño del archivo: dice "por mil", pero los valores son logaritmos. Se nota al deshacer la operación, porque salen números enteros:
+
+```{r}
+#| label: pendiente
+round(exp(ambiente$slo[1:8]) - 1, 1)   # pendiente en décimas de por mil
+```
+
+El sitio 1 tiene 480 décimas, es decir, 48 por mil, el valor publicado en NEwR. Si alguien aplicara otra vez el logaritmo a `slo`, estaría transformando dos veces.
+
+## ¿Cuántos ceros hay?
+
+Las abundancias del Doubs no son conteos: son **clases** de 0 a 5. Un 4 no significa el doble de peces que un 2, solo una clase más alta.
+
+```{r}
+#| label: fig-ceros
+#| fig-cap: "Frecuencia de cada clase de abundancia en la matriz de peces (30 sitios × 27 especies)."
+#| fig-width: 7
+#| fig-height: 4
+clases <- as.data.frame(table(clase = unlist(peces)))
+clases$porcentaje <- 100 * clases$Freq / sum(clases$Freq)
+
+ggplot(clases, aes(x = clase, y = porcentaje, fill = clase)) +
+  geom_col() +
+  geom_text(aes(label = sprintf("%.0f %%", porcentaje)), vjust = -0.4, size = 3.5) +
+  scale_fill_viridis_d(end = 0.9, guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+  labs(x = "Clase de abundancia", y = "Porcentaje de las celdas")
+```
+
+El 54 % de las celdas son ceros. Compara con tu predicción (1). En bosques tropicales, donde la mayoría de las especies son raras, la proporción suele ser mayor. Qué hacer con tantos ceros será el tema de la sesión 10.
+
+## La matriz completa de un vistazo
+
+```{r}
+#| label: fig-matriz
+#| fig-cap: "La matriz de peces como imagen. Los ceros van en gris. Las especies están ordenadas por la posición promedio que ocupan en el río."
+#| fig-width: 8
+#| fig-height: 6.5
+# Posición media de cada especie: promedio de los sitios, pesado por la abundancia
+posicion <- colSums(peces * 1:30) / colSums(peces)
+
+largo <- pivot_longer(cbind(sitio = 1:30, peces), -sitio,
+                      names_to = "especie", values_to = "abundancia")
+largo$especie <- factor(largo$especie, levels = names(sort(posicion)))
+
+largo$clase <- ifelse(largo$abundancia > 0, largo$abundancia, NA)   # los ceros, en gris
+
+ggplot(largo, aes(x = sitio, y = especie, fill = clase)) +
+  geom_tile(colour = "white") +
+  scale_fill_viridis_c(direction = -1, na.value = "grey93") +
+  scale_x_continuous(breaks = seq(1, 30, 2), expand = c(0, 0)) +
+  labs(x = "Sitio (del nacimiento a la desembocadura)", y = NULL, fill = "Clase") +
+  theme(panel.grid = element_blank())
+```
+
+Con solo ordenar las especies aparece la estructura del río: unas pocas (abajo) dominan la cabecera y muchas otras entran río abajo. También se ven dos franjas casi vacías, en el sitio 8 y en los sitios 23 a 25. Este gráfico ya es una **ordenación** hecha a mano. Las sesiones 14 a 17 la harán con criterios matemáticos.
+
+## ¿Qué tan frecuente es cada especie? ¿Y qué tan rico es cada sitio?
+
+Son dos preguntas sobre la misma tabla, una por columnas y otra por filas.
+
+```{r}
+#| label: frecuencia-riqueza
+frecuencia <- colSums(peces > 0)   # sitios donde aparece cada especie
+riqueza    <- rowSums(peces > 0)   # especies en cada sitio
+
+sort(frecuencia)
+riqueza
+```
+
+La especie más frecuente (`Lece`) está en 25 sitios y la menos frecuente (`Icme`) en 7. El sitio 8 no tiene peces.
+
+## Mapas: la especie en el espacio
+
+```{r}
+#| label: fig-mapas
+#| fig-cap: "Abundancia de cuatro especies a lo largo del Doubs. La línea une los sitios en orden, desde el nacimiento (sitio 1)."
+#| fig-width: 9
+#| fig-height: 7
+especies <- c(Satr = "Trucha (Satr)", Thth = "Tímalo (Thth)",
+              Baba = "Barbo (Baba)",  Abbr = "Brema (Abbr)")
+
+mapa <- pivot_longer(cbind(localidades, peces[, names(especies)]),
+                     all_of(names(especies)),
+                     names_to = "especie", values_to = "abundancia")
+mapa$especie <- factor(especies[mapa$especie], levels = especies)
+
+ggplot(mapa, aes(x = x, y = y)) +
+  geom_path(data = localidades, colour = "grey70") +
+  geom_point(data = subset(mapa, abundancia > 0),
+             aes(size = abundancia, colour = abundancia)) +
+  annotate("text", x = localidades$x[1] - 18, y = localidades$y[1], label = "1", size = 3.5) +
+  facet_wrap(~ especie) +
+  coord_equal() +
+  scale_colour_viridis_c(direction = -1, end = 0.9) +
+  scale_size(range = c(1, 5), guide = "none") +
+  labs(x = "x (km)", y = "y (km)", colour = "Clase")
+```
+
+Cada especie ocupa un tramo distinto: la trucha en la parte alta, el tímalo en un tramo intermedio corto, el barbo desde la mitad y la brema solo en la parte baja.
+
+# Taller: tus propias especies
+
+Cada estudiante trabaja con 8 de las 27 especies, elegidas a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_especies <- sample(names(peces), 8)
+mis_especies
+
+mis_peces <- peces[, mis_especies]
+```
+
+Los nombres completos están en `leer("nombresdeespecies.csv")`, en la columna `Scientific` (el código es la columna `code`).
+
+**Pregunta 1 (predicción).** Sin calcular, y usando la figura de la matriz completa (sección 4.4), ordena tus ocho especies de la más frecuente a la menos frecuente.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Calcula la frecuencia de tus especies, el porcentaje de ceros de `mis_peces` y cuántos sitios quedan **vacíos** si solo existieran tus ocho especies.
+
+```{r}
+#| label: taller-calculo
+# Pista: mean(tabla == 0) da la proporción de ceros.
+colSums(mis_peces > 0)
+
+# Completa aquí:
+```
+
+> ¿En qué te equivocaste al ordenar las especies y por qué?
+
+**Pregunta 3 (mapa).** Elige **dos** de tus especies que esperes encontrar en tramos distintos y haz el mapa. Explica el patrón con al menos una variable de `ambiente`.
+
+```{r}
+#| label: taller-mapa
+# Copia el código de los mapas (sección 4.6) y cambia el vector `especies`.
+```
+
+> Respuesta:
+
+**Pregunta 4 (ceros).** Escoge un cero de tu matriz (un sitio y una especie) y propón dos explicaciones: una en la que la especie realmente falta y otra en la que está, pero no se detectó. ¿Qué dato de campo permitiría distinguirlas?
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Dibuja las matrices **Y** y **X** de tu tesis. ¿Qué es una fila? ¿Cuántas filas y columnas tendrían? ¿Hay algún lugar que visitaste y no aparece en tus datos porque "no había nada"?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega guardó la tabla de peces en una hoja de cálculo donde los números de sitio eran texto, y la hoja los reordenó. Luego unió las dos tablas y concluyó: *"La trucha es menos abundante donde hay más oxígeno, así que tolera bien la contaminación orgánica."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Gráfico del colega (no lo uses como modelo)."
+#| fig-width: 7
+#| fig-height: 4.5
+peces_colega <- peces[order(rownames(peces)), ]   # así quedó la hoja de cálculo
+
+datos_colega <- data.frame(oxigeno = ambiente$oxy, trucha = peces_colega$Satr)
+round(cor(datos_colega$oxigeno, datos_colega$trucha), 2)
+
+ggplot(datos_colega, aes(x = oxigeno, y = trucha)) +
+  geom_point(size = 2.5, alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, colour = "firebrick") +
+  labs(x = "Oxígeno disuelto (mg/L)", y = "Trucha (clase de abundancia)")
+```
+
+**Pregunta 6.** Encuentra el error: mira `rownames(peces_colega)`. Corrige el código de modo que funcione **aunque las filas lleguen en cualquier orden**, y compara la relación entre trucha y oxígeno antes y después. ¿Qué comprobación de una línea habría evitado la conclusión?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Qué representa una fila | | | |
+| Qué significa un cero en mis datos | | | |
+| Cómo verifico que las tablas están alineadas | | | |
+| Unidades corregidas y cómo lo supe | | | |
+
+# Cierre
+
+- La matriz ecológica tiene sitios en las filas y especies o variables en las columnas. Se puede leer por filas (modo Q) o por columnas (modo R).
+- Los ceros son información, pero ambigua. Un sitio muestreado sin especies debe seguir en la tabla, y un NA no es un cero.
+- Antes de cualquier análisis se verifica que las tablas compartan el orden de las filas y que las unidades tengan sentido físico.
+- Ordenar y dibujar la matriz ya muestra el gradiente del río.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar el mapa de tus dos especies y responder una pregunta como estas: ¿cómo cambiaría tu mapa si los datos fueran de presencia-ausencia? ¿Cómo supiste que el oxígeno estaba multiplicado por 10? ¿Qué diferencia habría entre borrar el sitio 8 y dejarlo con ceros al calcular la riqueza promedio?
+:::
+
+**Próxima sesión (3).** Distribuciones, descriptivos y datos faltantes: qué resume un promedio y qué esconde.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 2.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Secciones 1.0 y 2.1.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Cap. 2.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+- Zuur, A. F., Ieno, E. N. y Elphick, C. S. (2010). A protocol for data exploration to avoid common statistical problems. *Methods in Ecology and Evolution* 1: 3–14. <https://doi.org/10.1111/j.2041-210X.2009.00001.x>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

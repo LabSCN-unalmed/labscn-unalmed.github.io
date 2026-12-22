@@ -1,0 +1,517 @@
+---
+title: "¿Tiene zonas el río o las inventa el dendrograma?"
+subtitle: "Sesión 12 · Agrupamiento jerárquico y correlación cofenética"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si le pides grupos a un algoritmo, siempre te los da. ¿Cómo sabes si existen?
+
+**Al terminar podrás:**
+
+1. Construir un dendrograma a mano con enlace simple, completo y promedio.
+2. Comparar métodos con la correlación cofenética y saber qué **no** dice esa correlación.
+3. Cortar un dendrograma en grupos, dibujarlos en el mapa y defender la decisión por escrito.
+
+**Lecturas.** Principal: Murtagh y Legendre (2014), *Journal of Classification* 31: 274–295. Apoyo: L&L (2012) 8.1 a 8.5; NEwR (2018) 4.3 a 4.7.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 15 min · Dendrograma a mano, 30 min · Doubs, 45 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+# Si te falta alguno: install.packages(c("vegan", "cluster", "ggplot2", "ggdendro"))
+library(vegan)      # transformación de Hellinger
+library(cluster)    # anchura de silueta
+library(ggplot2)    # gráficos
+library(ggdendro)   # dendrogramas en ggplot2
+
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de sitios en la sección 6, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Los manuales de ríos hablan de zonas: la de la trucha, la del tímalo, la del barbo, la de la brema. Los bosques se dividen en tipos y los suelos, en órdenes. Clasificar ayuda a pensar y a manejar, pero la naturaleza también puede cambiar **poco a poco**, sin fronteras.
+
+El agrupamiento jerárquico junta sitios parecidos paso a paso y dibuja el resultado como un árbol, el **dendrograma**. Es una herramienta para **explorar**: no prueba que los grupos existan.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Sin mirar datos: si caminas un río de 450 km desde el nacimiento, ¿esperas encontrar fronteras claras entre comunidades de peces o un cambio gradual? ¿Qué cosas del paisaje podrían crear una frontera brusca?
+
+> Mi predicción:
+:::
+
+# Un dendrograma a mano
+
+## Cinco parcelas en una ladera
+
+Cinco parcelas a distinta altura sobre el valle, en decenas de metros. La distancia entre ellas es la diferencia de altura.
+
+```{r}
+#| label: juguete
+altura <- c(A = 0, B = 2, C = 6, D = 9, E = 16)
+dist(altura)
+```
+
+Las reglas son siempre las mismas: (1) junta los dos objetos más cercanos; (2) calcula la distancia del nuevo grupo a los demás; (3) repite hasta que quede un solo grupo. Lo que cambia es el paso 2:
+
+| Método | Distancia entre dos grupos | Efecto típico |
+|---|---|---|
+| Enlace simple | La del par **más cercano** | Encadena: agrega sitios de a uno |
+| Enlace completo | La del par **más lejano** | Grupos compactos |
+| Promedio (UPGMA) | El promedio de todos los pares | Intermedio |
+| Ward | Lo que aumenta la varianza interna al unirlos | Grupos compactos, de tamaño parecido |
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Hazlo en papel. A y B se unen primero (distancia 2) y luego C y D (distancia 3). ¿A qué distancia se une el grupo AB con el grupo CD en cada método?
+
+> Simple:
+>
+> Completo:
+>
+> Promedio:
+:::
+
+```{r}
+#| label: juguete-alturas
+metodos <- c(Simple = "single", Completo = "complete", Promedio = "average")
+sapply(metodos, function(m) hclust(dist(altura), method = m)$height)
+```
+
+La tercera fila es la respuesta: 4 (de B a C), 9 (de A a D) y 6.5 (promedio de 6, 9, 4 y 7).
+
+```{r}
+#| label: fig-juguete
+#| fig-cap: "El mismo conjunto de cinco parcelas con tres métodos. La línea punteada corta a una altura de 5."
+#| fig-width: 9
+#| fig-height: 3.8
+ramas <- data.frame(); hojas <- data.frame()
+for (n in names(metodos)) {
+  dd <- dendro_data(hclust(dist(altura), method = metodos[n]))
+  ramas <- rbind(ramas, data.frame(segment(dd), metodo = n))
+  hojas <- rbind(hojas, data.frame(label(dd)[, c("x", "y", "label")], metodo = n))
+}
+ggplot(ramas) +
+  geom_segment(aes(x = x, y = y, xend = xend, yend = yend)) +
+  geom_text(data = hojas, aes(x, y = -0.8, label = label)) +
+  geom_hline(yintercept = 5, linetype = "dashed", color = "firebrick") +
+  facet_wrap(~metodo) +
+  labs(x = NULL, y = "Altura de la fusión") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        panel.grid = element_blank())
+```
+
+El árbol tiene la misma forma en los tres casos, pero cortar a la altura 5 da **dos grupos** con el enlace simple y **tres** con los otros dos. Los datos son los mismos.
+
+## Correlación cofenética
+
+La **distancia cofenética** entre dos objetos es la altura a la que quedan unidos en el árbol. Si el dendrograma representa bien los datos, esas alturas se parecen a las distancias originales. La correlación entre ambas es la **correlación cofenética**.
+
+```{r}
+#| label: juguete-cofenetica
+arbol <- hclust(dist(altura), method = "average")
+cophenetic(arbol)
+round(cor(dist(altura), cophenetic(arbol)), 2)
+```
+
+Fíjate en lo que se perdió: en los datos, D está más cerca de E (7) que A de E (16). En el árbol, todos están a 11.75 de E.
+
+# Las zonas del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+localidades <- leer("localidades.csv")
+
+peces <- peces[rowSums(peces) > 0, ]        # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+localidades <- localidades[rownames(peces), ]
+```
+
+Usamos la distancia de Hellinger. Es apta para especies (sesión 10) y es Euclidiana, condición que el método de Ward necesita.
+
+```{r}
+#| label: cuatro-arboles
+d_hel <- dist(decostand(peces, method = "hellinger"))
+
+metodos4 <- c(Simple = "single", Completo = "complete",
+              Promedio = "average", Ward = "ward.D2")
+arboles <- lapply(metodos4, function(m) hclust(d_hel, method = m))
+```
+
+::: {.callout-warning}
+## `ward.D2`, no `ward.D`
+
+R tiene dos opciones llamadas Ward. Con una matriz de distancias de `dist()`, solo `ward.D2` cumple el criterio original de Ward. `ward.D` lo cumple únicamente si le das las distancias al cuadrado (Murtagh y Legendre 2014). Escribe en tu informe cuál usaste.
+:::
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Uno de los cuatro árboles tendrá forma de escalera: los sitios se agregan de a uno a un grupo grande. ¿Cuál?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-cuatro
+#| fig-cap: "Los 29 sitios del Doubs con cuatro métodos de enlace, sobre la misma distancia de Hellinger."
+#| fig-width: 10
+#| fig-height: 7.5
+ramas <- data.frame(); hojas <- data.frame()
+for (n in names(arboles)) {
+  dd <- dendro_data(arboles[[n]])
+  tope <- max(arboles[[n]]$height)
+  ramas <- rbind(ramas, data.frame(segment(dd), metodo = n))
+  hojas <- rbind(hojas, data.frame(label(dd)[, c("x", "label")],
+                                   y = -0.04 * tope, metodo = n))
+}
+ggplot(ramas) +
+  geom_segment(aes(x = x, y = y, xend = xend, yend = yend)) +
+  geom_text(data = hojas, aes(x, y, label = label), size = 2.8) +
+  facet_wrap(~metodo, scales = "free_y") +
+  labs(x = NULL, y = "Altura de la fusión") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        panel.grid = element_blank())
+```
+
+::: {.callout-caution}
+## El orden de las hojas no es un gradiente
+
+Un dendrograma es como un móvil colgado del techo: cada nudo puede girar. Que dos sitios queden uno al lado del otro en el eje horizontal **no** significa que se parezcan. Lo que importa es la **altura** a la que se unen.
+:::
+
+## ¿Cuál árbol respeta mejor las distancias?
+
+```{r}
+#| label: cofenetica
+round(sapply(arboles, function(a) cor(d_hel, cophenetic(a))), 3)
+```
+
+```{r}
+#| label: fig-cofenetica
+#| fig-cap: "Distancia original contra distancia cofenética. Cada punto es un par de sitios; sobre la línea, ambas son iguales."
+#| fig-width: 9
+#| fig-height: 6.5
+cof <- data.frame()
+for (n in names(arboles)) {
+  cof <- rbind(cof, data.frame(metodo = n, original = as.vector(d_hel),
+                               cofenetica = as.vector(cophenetic(arboles[[n]]))))
+}
+ggplot(cof, aes(original, cofenetica)) +
+  geom_abline(linetype = "dashed") +
+  geom_point(alpha = 0.3, color = viridisLite::viridis(1, begin = 0.35)) +
+  facet_wrap(~metodo) +
+  labs(x = "Distancia de Hellinger", y = "Distancia cofenética")
+```
+
+El promedio tiene la correlación más alta (0.87). El enlace simple queda por debajo de la línea (acerca los sitios), el completo por encima y el promedio, en medio. Ward usa alturas en otra escala, por eso se sale de la línea.
+
+::: {.callout-caution}
+## Una cofenética alta no prueba que haya grupos
+
+Dice qué tan fiel es el árbol a las distancias, no si las distancias tienen grupos. Tampoco obliga a usar el promedio: Ward tiene la cofenética más baja y suele dar los grupos más fáciles de interpretar, porque busca otra cosa (minimizar la varianza interna).
+:::
+
+## ¿Cuántos grupos?
+
+La **anchura de silueta** compara, para cada sitio, la distancia a los de su propio grupo con la distancia al grupo vecino. Cerca de 1, el sitio está bien ubicado; negativa, probablemente está en el grupo equivocado (Rousseeuw 1987).
+
+```{r}
+#| label: fig-silueta-k
+#| fig-cap: "Silueta promedio según el número de grupos, para los árboles de Ward y promedio."
+#| fig-width: 8
+#| fig-height: 4.2
+silueta <- function(arbol, d, k) mean(silhouette(cutree(arbol, k), d)[, "sil_width"])
+sil <- rbind(
+  data.frame(metodo = "Ward", k = 2:8,
+             silueta = sapply(2:8, function(k) silueta(arboles$Ward, d_hel, k))),
+  data.frame(metodo = "Promedio", k = 2:8,
+             silueta = sapply(2:8, function(k) silueta(arboles$Promedio, d_hel, k)))
+)
+ggplot(sil, aes(k, silueta, color = metodo, shape = metodo)) +
+  geom_line() +
+  geom_point(size = 3) +
+  scale_color_viridis_d(end = 0.7) +
+  expand_limits(y = 0) +
+  labs(x = "Número de grupos (k)", y = "Silueta promedio",
+       color = NULL, shape = NULL)
+```
+
+El valor más alto está en k = 2 con ambos métodos: arriba y abajo. Pero la curva es casi plana, y siluetas de 0.33 (Ward) y 0.37 (promedio) son **débiles**. El río no pide a gritos un número de grupos.
+
+Elegimos k = 4 con Ward, y lo decimos: no porque la silueta lo exija, sino porque separa el tramo contaminado, que nos interesa para el manejo, y la silueta casi no baja (0.30).
+
+```{r}
+#| label: grupos
+grupos <- cutree(arboles$Ward, k = 4)
+split(names(grupos), grupos)
+```
+
+## Los grupos en el dendrograma y en el mapa
+
+```{r}
+#| label: fig-ward-color
+#| fig-cap: "Dendrograma de Ward con los cuatro grupos."
+#| fig-width: 9
+#| fig-height: 4.8
+dd <- dendro_data(arboles$Ward)
+hojas <- label(dd)
+hojas$grupo <- factor(grupos[as.character(hojas$label)])
+corte <- mean(rev(arboles$Ward$height)[3:4])   # entre la 3.ª y la 4.ª fusión más altas
+
+ggplot(segment(dd)) +
+  geom_segment(aes(x = x, y = y, xend = xend, yend = yend)) +
+  geom_hline(yintercept = corte, linetype = "dashed", color = "firebrick") +
+  geom_point(data = hojas, aes(x, 0, color = grupo, shape = grupo), size = 3) +
+  geom_text(data = hojas, aes(x, -0.13, label = label), size = 3.2) +
+  scale_color_viridis_d(end = 0.85) +
+  scale_shape_manual(values = c(16, 17, 15, 18)) +
+  labs(x = NULL, y = "Altura de la fusión", color = "Grupo", shape = "Grupo") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        panel.grid = element_blank())
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+El algoritmo no sabe dónde queda cada sitio: solo vio peces. ¿Los grupos saldrán como tramos continuos en el mapa o revueltos?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-mapa
+#| fig-cap: "Los cuatro grupos sobre el curso del río Doubs. El río nace en el sitio 1."
+#| fig-width: 8
+#| fig-height: 5.5
+mapa <- data.frame(localidades, sitio = rownames(localidades),
+                   grupo = factor(grupos))
+ggplot(mapa, aes(x, y)) +
+  geom_path(color = "grey60") +
+  geom_point(aes(color = grupo, shape = grupo), size = 4) +
+  geom_text(aes(label = sitio), vjust = -1.1, size = 3) +
+  scale_color_viridis_d(end = 0.85) +
+  scale_shape_manual(values = c(16, 17, 15, 18)) +
+  coord_equal() +
+  labs(x = "x (km)", y = "y (km)", color = "Grupo", shape = "Grupo")
+```
+
+```{r}
+#| label: ambiente-grupos
+# Mediana de algunas variables por grupo (sesión 3): das en km, alt en m, las demás en mg/L
+aggregate(ambiente[, c("das", "alt", "oxy", "bdo", "nit")],
+          by = list(grupo = grupos), FUN = median)
+```
+
+El grupo 4 (sitios 23 a 25) tiene el oxígeno más bajo y la demanda biológica de oxígeno (`bdo`) más alta: es el tramo contaminado. Los grupos 1 y 2 se **alternan** en la parte alta, así que ahí no hay una frontera limpia. El 3 reúne la parte baja a ambos lados del tramo contaminado: el río se recupera.
+
+# ¿Y si no hubiera grupos?
+
+Hagamos trampa a propósito. Barajamos cada especie entre los sitios: las abundancias son las mismas, pero toda la estructura del río desaparece.
+
+```{r}
+#| label: barajar
+barajar <- function(Y) {
+  Z <- as.data.frame(apply(Y, 2, sample))
+  Z[rowSums(Z) > 0, ]
+}
+set.seed(12)
+ruido <- barajar(peces)
+d_ruido <- dist(decostand(ruido, method = "hellinger"))
+arbol_ruido <- hclust(d_ruido, method = "ward.D2")
+```
+
+```{r}
+#| label: fig-ruido
+#| fig-cap: "Dendrograma de Ward sobre datos barajados: aquí no hay ningún grupo real."
+#| fig-width: 9
+#| fig-height: 4.2
+ggdendrogram(arbol_ruido) +
+  labs(y = "Altura de la fusión") +
+  theme_bw() +
+  theme(panel.grid = element_blank(), axis.title.x = element_blank())
+```
+
+Se ve convincente, ¿verdad? El árbol **siempre** dibuja grupos. La diferencia está en la silueta:
+
+```{r}
+#| label: silueta-ruido
+set.seed(12)
+sil_ruido <- replicate(199, {
+  d <- dist(decostand(barajar(peces), method = "hellinger"))
+  silueta(hclust(d, method = "ward.D2"), d, k = 4)
+})
+round(c(rio = silueta(arboles$Ward, d_hel, 4), maximo_en_199_barajadas = max(sil_ruido)), 2)
+```
+
+La silueta del río (0.30) supera a las 199 versiones barajadas. Eso dice que las especies **no están repartidas al azar**, cosa que un gradiente continuo también produciría. No dice que haya exactamente cuatro zonas.
+
+# Taller: tu propio tramo del río
+
+Cada estudiante trabaja con 18 de los 29 sitios con peces, elegidos a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 18)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+```
+
+**Pregunta 1 (predicción).** Mira solo `mi_ambiente`. Escribe qué grupos esperas y cuál sitio será el más difícil de ubicar.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Construye los cuatro dendrogramas con Hellinger y calcula la correlación cofenética de cada uno. ¿Se mantiene el orden que vimos con los 29 sitios?
+
+```{r}
+#| label: taller-calculo
+mi_d <- dist(decostand(mis_peces, method = "hellinger"))
+
+# Completa aquí con hclust(), cophenetic() y ggdendrogram().
+```
+
+> Respuesta:
+
+**Pregunta 3 (decisión).** Elige un método y un número de grupos. Dibuja tus grupos en el mapa y nombra cada uno con una frase ecológica, no con un número. ¿Qué sitios tienen silueta negativa o cercana a cero?
+
+```{r}
+#| label: taller-grupos
+# Pista: silhouette(cutree(mi_arbol, k), mi_d) da la silueta de cada sitio.
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Retira el sitio que marcaste como más difícil y repite el agrupamiento con las mismas decisiones. ¿Algún otro sitio cambió de grupo? ¿Qué dice eso sobre la estabilidad de tus grupos?
+
+```{r}
+#| label: taller-sensibilidad
+# Completa aquí.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** En el bosque, la cuenca o el suelo de tu tesis, ¿hay una clasificación que todos usan (tipos de bosque, unidades de suelo)? Si agruparas tus datos, ¿esperas recuperarla? ¿Qué concluirías si no aparece?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega agrupó los sitios y concluyó: *"El Doubs es un río muy homogéneo: 24 de sus 29 sitios forman una sola zona. Solo los sitios 1 y 9 y el tramo 23 a 25 son diferentes. Basta con monitorear un punto de la zona grande."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Dendrograma del colega (no lo uses como modelo)."
+#| fig-width: 8
+#| fig-height: 4.2
+arbol_colega <- hclust(d_hel, method = "single")
+ggdendrogram(arbol_colega) +
+  theme_bw() +
+  theme(panel.grid = element_blank(), axis.title = element_blank())
+table(cutree(arbol_colega, k = 4))
+```
+
+**Pregunta 6.** La distancia es correcta, así que el problema está en otra parte. Encuéntralo, explica en dos o tres frases por qué la conclusión no se sostiene y corrige el análisis. Como evidencia, compara la distancia de Hellinger entre dos sitios de la "zona homogénea", por ejemplo el 2 y el 29.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Distancia | | | |
+| Método de enlace | | | |
+| Número de grupos | | | |
+| Criterio para elegirlo | | | |
+| Sitios dudosos | | | |
+
+# Cierre
+
+- El método de enlace es una decisión tan importante como la distancia. Con los mismos datos, cambia los grupos.
+- La correlación cofenética mide la fidelidad del árbol a las distancias. No prueba que haya grupos ni cuántos.
+- Un dendrograma siempre dibuja grupos, también con ruido. Compáralo con datos barajados.
+- En el Doubs los grupos coinciden con tramos del río, pero la silueta es débil: hay más gradiente que fronteras.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu dendrograma y responder una pregunta como estas: ¿qué pasa si corto un poco más arriba? ¿Por qué dos hojas vecinas pueden ser muy distintas? ¿Cómo cambiaría tu árbol si usaras enlace completo?
+:::
+
+**Próxima sesión (13).** k-medias, PAM, número de grupos y especies indicadoras, con el mismo río.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 4.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 8.
+- Murtagh, F. y Legendre, P. (2014). Ward's hierarchical agglomerative clustering method: which algorithms implement Ward's criterion? *Journal of Classification* 31: 274–295. <https://doi.org/10.1007/s00357-014-9161-z>
+- Rousseeuw, P. J. (1987). Silhouettes: a graphical aid to the interpretation and validation of cluster analysis. *Journal of Computational and Applied Mathematics* 20: 53–65. <https://doi.org/10.1016/0377-0427(87)90125-7>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

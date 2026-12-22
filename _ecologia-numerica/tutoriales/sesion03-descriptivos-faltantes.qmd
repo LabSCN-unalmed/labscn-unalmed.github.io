@@ -1,0 +1,450 @@
+---
+title: "¿El promedio describe a algún sitio de tu estudio?"
+subtitle: "Sesión 3 · Distribuciones, descriptivos y datos faltantes"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si el fosfato promedio de un río es 0.56 mg/L, ¿eso es lo que encontrarías en un sitio típico?
+
+**Al terminar podrás:**
+
+1. Leer la forma de una distribución: centro, dispersión, asimetría y valores extremos.
+2. Elegir entre media y mediana, y entre desviación estándar y rango intercuartílico, y justificarlo.
+3. Decidir qué hacer con los datos faltantes según **por qué** faltan.
+
+**Lecturas.** Principal: Warton (2022), *Eco-Stats*, caps. 1 y 2. Apoyo: Zuur et al. (2010); L&L (2012) 1.6 y 4.1; NEwR (2018) 2.2.5; TEA (2018) 2.4.7.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con cinco sitios, 25 min · Doubs, suelos y faltantes, 55 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre tu proyecto en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(vegan)     # datos de química de suelos (varechem)
+library(ggplot2)   # gráficos
+library(tidyr)     # pasar tablas de formato ancho a largo
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Un promedio reemplaza muchos números por uno solo. Es útil, pero borra información: dos cuencas con el mismo nitrato promedio pueden ser una con agua pareja y otra casi limpia con un vertimiento puntual. Para la gestión son casos opuestos.
+
+Hoy veremos qué resume cada descriptivo, qué esconde, y qué pasa con él cuando faltan datos.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en una variable de tu trabajo: diámetro de árboles, profundidad del suelo, caudal. Dibuja la forma que tendría su histograma. ¿Es simétrica? ¿Hacia dónde está la cola larga?
+
+> Mi predicción:
+:::
+
+# Intuición con cinco sitios
+
+Estas son concentraciones de fosfato (mg/L) en cinco sitios. El último está junto a un vertimiento.
+
+```{r}
+#| label: juguete
+fosfato <- c(0.05, 0.10, 0.20, 0.30, 4.22)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Sin calcular: ¿cuántos de los cinco sitios tendrán **más** fosfato que el promedio?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: juguete-centro
+mean(fosfato)     # media
+median(fosfato)   # mediana: el valor del medio al ordenar
+```
+
+La media (0.97) no se parece a ningún sitio: cuatro están muy por debajo y uno muy por encima. La media es el **punto de equilibrio** de los datos, como el apoyo de un balancín, y un valor lejano la arrastra. La mediana (0.20) solo mira el orden.
+
+## Dispersión: ¿qué tan lejos están los datos del centro?
+
+Con la media se usa la desviación estándar, que se construye en cuatro pasos:
+
+```{r}
+#| label: varianza-a-mano
+desvios  <- fosfato - mean(fosfato)              # 1. distancia de cada dato a la media
+cuadrados <- desvios^2                           # 2. al cuadrado, para que no se cancelen
+varianza <- sum(cuadrados) / (length(fosfato) - 1)   # 3. "promedio" de los cuadrados
+sqrt(varianza)                                   # 4. raíz, para volver a mg/L
+
+sd(fosfato)                                      # lo mismo, en una función
+```
+
+Se divide por $n - 1$ y no por $n$ porque la media se calculó con los mismos datos, y eso acerca los desvíos a cero. La corrección compensa.
+
+¿Cuánto pesa el sitio del vertimiento en esa varianza?
+
+```{r}
+#| label: peso-extremo
+round(100 * cuadrados / sum(cuadrados), 1)   # porcentaje de cada sitio
+```
+
+Un solo sitio aporta el 80 % de la varianza. El **rango intercuartílico** (RIC), que mide el ancho de la mitad central de los datos, casi no lo nota:
+
+```{r}
+#| label: ric
+IQR(fosfato)
+IQR(c(0.05, 0.10, 0.20, 0.30, 0.42))   # el mismo juego sin vertimiento
+```
+
+::: {.callout-caution}
+## Robusto no quiere decir mejor
+
+Si la pregunta es "¿cómo es un sitio típico?", la mediana responde bien. Si la pregunta es "¿cuánto fosfato lleva el río en total?", el vertimiento importa y la mediana lo esconde. La elección depende de la pregunta.
+:::
+
+# Los datos reales
+
+## Once variables del Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+```
+
+```{r}
+#| label: fig-histogramas
+#| fig-cap: "Distribución de las 11 variables ambientales del Doubs. Línea continua: media. Línea punteada: mediana."
+#| fig-width: 9
+#| fig-height: 7
+largo <- pivot_longer(ambiente, everything(), names_to = "variable", values_to = "valor")
+largo$variable <- factor(largo$variable, levels = names(ambiente))
+
+centros <- data.frame(
+  variable = factor(rep(names(ambiente), 2), levels = names(ambiente)),
+  medida   = rep(c("media", "mediana"), each = ncol(ambiente)),
+  valor    = c(sapply(ambiente, mean), sapply(ambiente, median))
+)
+
+ggplot(largo, aes(x = valor)) +
+  geom_histogram(bins = 10, fill = viridisLite::viridis(1, begin = 0.6), colour = "white") +
+  geom_vline(data = centros, aes(xintercept = valor, linetype = medida)) +
+  facet_wrap(~ variable, scales = "free", ncol = 4) +
+  scale_linetype_manual(values = c(media = "solid", mediana = "dashed")) +
+  labs(x = NULL, y = "Número de sitios", linetype = NULL) +
+  theme(legend.position = "bottom")
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Solo con la figura: ¿en cuáles tres variables la media y la mediana cuentan historias más distintas? ¿Hay alguna con la cola larga hacia la **izquierda**?
+
+> Mi predicción:
+:::
+
+La **asimetría** es el promedio de los desvíos estandarizados al cubo. Vale 0 si la distribución es simétrica, es positiva si la cola va a la derecha y negativa si va a la izquierda.
+
+```{r}
+#| label: tabla-descriptivos
+asimetria <- function(x) mean((x - mean(x))^3) / mean((x - mean(x))^2)^1.5
+
+descriptivos <- function(x) c(
+  media = mean(x), mediana = median(x),
+  desv = sd(x), RIC = IQR(x),
+  CV = 100 * sd(x) / mean(x), asimetria = asimetria(x)
+)
+
+as.data.frame(round(t(sapply(ambiente, descriptivos)), 2))
+```
+
+Tres lecturas de esta tabla:
+
+- **Fosfato (`pho`) y amonio (`amm`)** tienen asimetría cercana a 3 y una media que duplica la mediana. Unos pocos sitios contaminados definen el promedio.
+- **Dureza (`har`)** tiene la cola a la izquierda: casi todo el río es duro, menos los primeros sitios.
+- **El coeficiente de variación (CV)** permite comparar variables con unidades distintas, pero solo tiene sentido si el cero significa "nada". El del pH (2 %) no dice que el pH varíe poco: el pH es un logaritmo y su cero es arbitrario. Tampoco sirve para `slo`, que también es un logaritmo.
+
+## ¿Quiénes son los valores extremos?
+
+```{r}
+#| label: fig-extremos
+#| fig-cap: "Tres variables a lo largo del río. En color, los sitios que un diagrama de cajas marcaría como atípicos."
+#| fig-width: 9
+#| fig-height: 3.8
+es_atipico <- function(x) {
+  q <- quantile(x, c(0.25, 0.75))
+  x < q[1] - 1.5 * IQR(x) | x > q[2] + 1.5 * IQR(x)
+}
+
+elegidas <- c("pho", "bdo", "har")
+extremos <- pivot_longer(cbind(sitio = 1:30, ambiente[, elegidas]), -sitio,
+                         names_to = "variable", values_to = "valor")
+extremos$atipico <- ave(extremos$valor, extremos$variable, FUN = es_atipico) == 1
+
+ggplot(extremos, aes(x = sitio, y = valor)) +
+  geom_line(colour = "grey70") +
+  geom_point(aes(colour = atipico), size = 2) +
+  geom_text(data = subset(extremos, atipico), aes(label = sitio), hjust = -0.4, size = 3) +
+  facet_wrap(~ variable, scales = "free_y") +
+  scale_colour_viridis_d(end = 0.7, guide = "none") +
+  labs(x = "Sitio", y = "mg/L")
+```
+
+Los atípicos no están regados al azar. En fosfato y demanda biológica de oxígeno son sitios seguidos (del 23 al 25 o 26), el tramo contaminado. En dureza son los sitios 1, 2, 3 y 6, en la cabecera. No son errores: **son la ecología del río**. Borrarlos "porque son atípicos" sería borrar el hallazgo.
+
+::: {.callout-warning}
+## Cuándo se elimina un valor extremo
+
+Solo cuando puedes señalar la causa: un error de digitación, una sonda descalibrada, una muestra contaminada en el laboratorio. "El programa lo marcó" no es una causa. Si lo eliminas, queda en la bitácora con el motivo.
+:::
+
+## Lo mismo en suelos
+
+`varechem` tiene la química del suelo de 24 parcelas en bosques de pino con líquenes del norte de Europa.
+
+```{r}
+#| label: suelos
+data(varechem)
+as.data.frame(round(t(sapply(varechem[, c("N", "P", "K", "Al", "Fe", "pH")], descriptivos)), 2))
+```
+
+El nitrógeno es casi simétrico. El hierro (`Fe`) se comporta como el fosfato del Doubs: la media (49.6) está muy por encima de la mediana (27.8). En concentraciones es lo usual, porque no pueden bajar de cero, pero sí subir mucho.
+
+## Cuando faltan datos
+
+En los datos del Doubs no falta nada, así que podemos hacer un experimento: borrar cinco valores de oxígeno, aplicar distintos remedios y comparar con la verdad.
+
+La primera pregunta no es *cómo rellenar*, sino **por qué faltan**. Dos escenarios:
+
+- **Al azar:** se cayeron cinco frascos en el laboratorio.
+- **No al azar:** la sonda falla cuando hay poco oxígeno, y se perdieron los cinco valores más bajos.
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+El oxígeno promedio real es 9.39 mg/L. Si simplemente ignoramos los faltantes, ¿en cuál escenario el promedio queda peor? ¿Hacia arriba o hacia abajo?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: faltantes-escenarios
+oxy_real <- ambiente$oxy
+
+set.seed(3)
+oxy_azar <- oxy_real
+oxy_azar[sample(30, 5)] <- NA               # escenario 1: al azar
+
+oxy_sesgo <- oxy_real
+oxy_sesgo[order(oxy_real)[1:5]] <- NA       # escenario 2: faltan los más bajos
+
+mean(oxy_azar)                              # R se niega a adivinar
+c(real  = mean(oxy_real),
+  azar  = mean(oxy_azar,  na.rm = TRUE),
+  sesgo = mean(oxy_sesgo, na.rm = TRUE)) |> round(2)
+```
+
+Cuando faltan los más bajos, el río parece mejor oxigenado de lo que está, y ninguna función de R lo advierte. **El mecanismo de pérdida es información de campo**: no está en la tabla, lo sabes tú.
+
+Ahora comparemos remedios para el escenario al azar:
+
+```{r}
+#| label: remedios
+falta <- is.na(oxy_azar)
+
+# Remedio 1: rellenar con la media
+con_media <- ifelse(falta, mean(oxy_azar, na.rm = TRUE), oxy_azar)
+
+# Remedio 2: predecir con otra variable relacionada (regresión, sesión 6)
+modelo    <- lm(oxy_azar ~ bdo, data = ambiente)
+con_modelo <- ifelse(falta, predict(modelo, ambiente), oxy_azar)
+
+data.frame(
+  remedio = c("Datos reales", "Eliminar filas", "Media", "Regresión con bdo"),
+  sitios  = c(30, sum(!falta), 30, 30),
+  media   = round(c(mean(oxy_real), mean(oxy_azar, na.rm = TRUE),
+                    mean(con_media), mean(con_modelo)), 2),
+  desv    = round(c(sd(oxy_real), sd(oxy_azar, na.rm = TRUE),
+                    sd(con_media), sd(con_modelo)), 2),
+  error_medio = round(c(NA, NA, mean(abs(con_media - oxy_real)[falta]),
+                        mean(abs(con_modelo - oxy_real)[falta])), 2)
+)
+```
+
+Rellenar con la media **siempre** reduce la desviación estándar frente a la de los datos que quedaron, porque agrega sitios que están exactamente en el centro. La regresión usa lo que sabemos del sitio, pero también inventa datos más ordenados que la realidad. Además, ningún remedio crea información: seguimos teniendo 25 mediciones, no 30 (L&L 2012, sección 1.6).
+
+| Situación | Opción razonable |
+|---|---|
+| Faltan pocos valores, concentrados en una o dos filas | Eliminar esas filas |
+| Una variable tiene muchos faltantes | Eliminar esa columna |
+| Pocos faltantes regados por toda la tabla | Imputar, y declararlo |
+| Faltan **por** el valor que tenían | Ningún remedio automático: discutirlo como limitación |
+
+# Taller: tu propia tabla incompleta
+
+A cada estudiante le faltan seis valores distintos en una variable distinta, según su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mi_variable <- sample(c("oxy", "bdo", "nit", "pho", "har"), 1)
+mis_faltantes <- sort(sample(30, 6))
+
+mi_variable
+mis_faltantes
+
+mi_ambiente <- ambiente
+mi_ambiente[mis_faltantes, mi_variable] <- NA
+```
+
+**Pregunta 1 (predicción).** Mira qué variable y qué sitios te tocaron. Sin calcular, ¿la media de los 24 datos que quedan será mayor, menor o casi igual a la real? Usa lo que sabes del río.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Calcula media, mediana, desviación estándar y RIC con y sin los faltantes. ¿Cuál cambió más, en proporción?
+
+```{r}
+#| label: taller-calculo
+mi_x <- mi_ambiente[[mi_variable]]
+mean(mi_x, na.rm = TRUE)
+
+# Completa aquí las otras medidas y compáralas con ambiente[[mi_variable]].
+```
+
+> Respuesta:
+
+**Pregunta 3 (imputación).** Rellena tus faltantes con dos métodos: la mediana y una regresión con otra variable de tu elección. ¿Cuál se acerca más a los valores reales? Explica en cuál de **tus** sitios falla más cada método y por qué ese sitio es difícil.
+
+```{r}
+#| label: taller-imputacion
+# Parte del código de la sección 4.4.
+```
+
+> Respuesta:
+
+**Pregunta 4 (decisión).** Un compañero te dice: "imputa siempre, así no pierdes sitios". Con tus resultados, ¿en qué caso le harías caso y en cuál no?
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Nombra una variable de tu trabajo que pueda faltar **por el valor que tiene** (por ejemplo, una parcela inaccesible porque la pendiente es muy alta). ¿Hacia dónde se sesgaría tu promedio?
+
+> Respuesta:
+
+# Un análisis con errores
+
+En seis sitios la sonda de oxígeno no funcionó. Un colega completó la tabla y concluyó: *"El Doubs sufre episodios graves de anoxia en la quinta parte de su recorrido, y el oxígeno promedio está cerca del límite para los salmónidos."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Gráfico del colega (no lo uses como modelo)."
+#| fig-width: 7
+#| fig-height: 4
+oxy_colega <- ambiente$oxy
+oxy_colega[c(3, 8, 14, 19, 22, 28)] <- NA         # la sonda no funcionó
+oxy_colega[is.na(oxy_colega)] <- 0                # "para que R no moleste"
+
+c(media = mean(oxy_colega), desv = sd(oxy_colega)) |> round(2)
+
+ggplot(data.frame(oxigeno = oxy_colega), aes(x = oxigeno)) +
+  geom_histogram(bins = 12, fill = "grey50", colour = "white") +
+  geom_vline(xintercept = mean(oxy_colega), colour = "firebrick") +
+  labs(x = "Oxígeno disuelto (mg/L)", y = "Número de sitios")
+```
+
+**Pregunta 6.** Encuentra el error y explica en dos o tres frases qué afirmó el colega, sin querer, sobre esos seis sitios. ¿Qué rasgo del histograma lo delata? Corrige el código y vuelve a escribir la conclusión, indicando cuántos sitios la sostienen.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Medida de centro | | | |
+| Medida de dispersión | | | |
+| Valores extremos: conservar o retirar | | | |
+| Por qué faltan los datos | | | |
+| Remedio para los faltantes | | | |
+
+# Cierre
+
+- La media es el punto de equilibrio y se mueve con los extremos. La mediana mira el orden. Si difieren mucho, hay que mirar el histograma.
+- Un valor atípico es una pregunta, no un error. En el Doubs, los atípicos son el tramo contaminado y la cabecera.
+- Antes de rellenar un faltante hay que saber por qué falta. Si falta por el valor que tenía, ningún método automático lo corrige.
+- Imputar con la media reduce la variación de forma artificial, y un NA nunca es un cero.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu tabla con y sin faltantes y responder una pregunta como estas: ¿qué pasaría si en vez de seis te faltaran los sitios 23 a 26? ¿Por qué el CV del pH no se interpreta? ¿Qué le pasa a la desviación estándar si imputas con la mediana diez veces más datos?
+:::
+
+**Próxima sesión (4).** Transformaciones y estandarización: qué hacer con las colas largas, con las unidades distintas y con las abundancias.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Sección 2.2.5.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Secciones 1.6 y 4.1.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Sección 2.4.7.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+- Warton, D. I. (2022). *Eco-Stats: Data Analysis in Ecology*. Springer. <https://doi.org/10.1007/978-3-030-88443-7>
+- Zuur, A. F., Ieno, E. N. y Elphick, C. S. (2010). A protocol for data exploration to avoid common statistical problems. *Methods in Ecology and Evolution* 1: 3–14. <https://doi.org/10.1111/j.2041-210X.2009.00001.x>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

@@ -1,0 +1,472 @@
+---
+title: "¿Cuánto se parecen dos suelos si uno mide calcio y el otro pH?"
+subtitle: "Sesión 11 · Semejanza con variables ambientales y mixtas: Euclidiana, Gower y modo R"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿Cómo se resume en una sola distancia una tabla que mezcla calcio, pH, humedad en clases y tipo de manejo?
+
+**Al terminar podrás:**
+
+1. Explicar por qué la distancia Euclidiana sobre variables sin estandarizar la decide la variable con números más grandes.
+2. Calcular la Euclidiana estandarizada para variables cuantitativas y Gower para variables mixtas.
+3. Leer una matriz de correlación (modo R) y elegir entre Pearson y Spearman mirando los datos.
+
+**Lecturas.** Principal: NEwR (2018) cap. 3, en especial 3.3.3 a 3.3.5 y 3.4. Apoyo: L&L (2012) cap. 7; Gloor et al. (2017).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 15 min · Intuición con cuatro suelos, 25 min · Química de suelos y Gower, 50 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+
+**Entrega.** En esta sesión se entrega el **Trabajo 1** (exploración, transformaciones y justificación metodológica). La bitácora de la sección 9 te sirve para justificar tus decisiones.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+# Si te falta alguno: install.packages(c("vegan", "cluster", "ggplot2"))
+library(vegan)     # datos varechem y dune.env
+library(cluster)   # daisy(): distancia de Gower
+library(ggplot2)   # gráficos
+
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** sitios en la sección 7, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 10 comparamos comunidades y descubrimos que el doble cero no es evidencia de semejanza. Hoy comparamos **ambientes**, y las reglas cambian en dos puntos:
+
+- **El cero sí informa.** Dos suelos con 0 de amonio se parecen de verdad en eso: el cero es una medida, no una ausencia por razones desconocidas. Por eso aquí se usan coeficientes **simétricos**, como la Euclidiana.
+- **Las variables tienen unidades distintas.** Las especies se contaban todas igual. El calcio, el pH y el porcentaje de suelo desnudo no se pueden sumar sin más.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en los suelos que mejor conoces. Vas a compararlos con calcio (valores de cientos), pH (de 3 a 7) y manejo (potrero, bosque, cultivo). Si calculas una distancia con los números tal como vienen del laboratorio, ¿qué variable va a mandar? ¿Es la más importante para las plantas?
+
+> Mi predicción:
+:::
+
+# Intuición con cuatro suelos
+
+## La variable con números grandes manda
+
+```{r}
+#| label: juguete
+suelos <- data.frame(
+  pH = c(4.0, 7.0, 4.1, 5.5),
+  Ca = c(200, 210, 260, 500),
+  row.names = c("A", "B", "C", "D")
+)
+suelos
+```
+
+A y C son dos suelos ácidos casi iguales. B es neutro: para casi cualquier planta, es otro mundo.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Con cuál suelo dirá la distancia Euclidiana que A se parece más: con B o con C?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: juguete-cruda
+round(dist(suelos), 1)
+```
+
+La Euclidiana dice que A se parece más a B (10.4) que a C (60). Tres unidades de pH, que es una concentración de hidrógeno mil veces distinta, pesan menos que 10 unidades de calcio. No es un error de cálculo: a la distancia no le dijimos que las escalas eran diferentes.
+
+## Estandarizar: poner todas en la misma regla
+
+Restamos la media y dividimos entre la desviación estándar (sesión 4). Cada variable queda medida en "cuántas desviaciones estándar te alejas del promedio".
+
+```{r}
+#| label: juguete-estandar
+round(scale(suelos)[, ], 2)
+round(dist(scale(suelos)), 2)
+```
+
+Ahora A está más cerca de C (0.43) que de B (2.11), que es lo que esperábamos.
+
+::: {.callout-warning}
+## Estandarizar también es una decisión
+
+Al estandarizar declaras que **todas las variables pesan igual**. Si metes cinco medidas de lo mismo (calcio, magnesio, bases totales...), ese tema pesa cinco veces. Estandarizar corrige las unidades, no la redundancia.
+:::
+
+# Química de suelos: `varechem`
+
+`varechem` tiene 24 sitios de pinares boreales secos de Fennoscandia, con 14 variables: 11 elementos químicos, porcentaje de suelo desnudo (`Baresoil`), espesor del humus (`Humdepth`) y pH.
+
+```{r}
+#| label: datos-varechem
+data(varechem)
+dim(varechem)
+head(varechem, 3)
+```
+
+## ¿Quién manda en la distancia cruda?
+
+El cuadrado de la distancia Euclidiana suma los aportes de cada variable. El aporte promedio de cada una es proporcional a su **varianza**, así que podemos calcular qué parte decide cada variable.
+
+```{r}
+#| label: aporte-varianza
+varianzas <- apply(varechem, 2, var)
+aporte <- 100 * varianzas / sum(varianzas)
+round(sort(aporte, decreasing = TRUE), 2)
+```
+
+El calcio decide el 69 % de la distancia y el aluminio, el 17 %. El pH no llega al 0.01 %: podrías borrarlo de la tabla y nadie se daría cuenta.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Si estandarizas, ¿en cuántos de los 24 sitios cambiará "el sitio más parecido"?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: vecino
+d_cruda <- dist(varechem)
+d_estan <- dist(scale(varechem))
+
+vecino <- function(d) {
+  m <- as.matrix(d)
+  diag(m) <- Inf                       # un sitio no es vecino de sí mismo
+  rownames(m)[apply(m, 1, which.min)]
+}
+comparacion <- data.frame(sitio = rownames(varechem),
+                          vecino_cruda = vecino(d_cruda),
+                          vecino_estandarizada = vecino(d_estan))
+head(comparacion)
+sum(comparacion$vecino_cruda != comparacion$vecino_estandarizada)
+```
+
+En 18 de 24 sitios cambia el vecino más parecido. Cualquier agrupamiento que hagas en la sesión 12 heredará esa decisión.
+
+```{r}
+#| label: fig-cruda-estandar
+#| fig-cap: "Cada punto es un par de sitios: distancia con datos crudos contra distancia con datos estandarizados."
+#| fig-width: 7
+#| fig-height: 4.5
+pares <- data.frame(cruda = as.vector(d_cruda), estandarizada = as.vector(d_estan))
+
+ggplot(pares, aes(cruda, estandarizada)) +
+  geom_point(alpha = 0.4, color = viridisLite::viridis(1, begin = 0.35)) +
+  labs(x = "Euclidiana sobre datos crudos", y = "Euclidiana estandarizada")
+```
+
+Las dos distancias van en la misma dirección (correlación de 0.81), pero con mucha dispersión: pares que los datos crudos ponen muy cerca están a distancias muy variadas cuando todas las variables opinan.
+
+::: {.callout-caution}
+## Asimetría y datos composicionales
+
+Muchas variables químicas tienen una cola larga hacia valores altos. Mira sus histogramas (sesión 3) y transforma con logaritmo **antes** de estandarizar si hace falta. Y si tus datos son porcentajes que suman 100, como arena, limo y arcilla, subir uno obliga a bajar otro: necesitan un tratamiento propio, los log-cocientes (Gloor et al. 2017).
+:::
+
+# Variables mixtas: `dune.env` y Gower
+
+`dune.env` describe 20 parcelas de pradera en dunas de Holanda con variables de tres tipos.
+
+```{r}
+#| label: datos-dune
+data(dune.env)
+str(dune.env)
+```
+
+- `A1`, espesor del horizonte A1: **cuantitativa**.
+- `Moisture`, `Use` y `Manure` (humedad, uso y estiércol): **ordinales**. Sabemos que 2 es más que 1, pero no cuánto más.
+- `Management`: **nominal**. `BF` es agricultura biológica; `HF`, agricultura de afición; `NM`, manejo de conservación; `SF`, agricultura estándar. No hay orden.
+
+Restar "conservación" menos "biológica" no tiene sentido. Gower (1971) propone preguntarle a cada variable, por separado, qué tan distintos son los dos sitios **entre 0 y 1**, y promediar las respuestas:
+
+| Tipo de variable | Diferencia parcial $d_k$ entre dos sitios |
+|---|---|
+| Cuantitativa | $\lvert x_1 - x_2 \rvert$ dividido por el rango de la variable |
+| Ordinal | Lo mismo, sobre el número de orden de la clase |
+| Nominal | 0 si son iguales, 1 si son distintas |
+
+## Gower a mano
+
+```{r}
+#| label: gower-pares
+dune.env[c("1", "2"), ]
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+Con la tabla de arriba, ¿cuál de las cinco variables aportará más a la distancia entre las parcelas 1 y 2? ¿Cuáles aportarán 0?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: gower-mano
+numero <- function(v) as.numeric(v)          # clase ordinal -> 1, 2, 3...
+rango  <- function(v) diff(range(numero(v)))
+parcial <- function(v) abs(numero(v)[1] - numero(v)[2]) / rango(v)   # parcelas 1 y 2
+
+d_k <- c(A1         = parcial(dune.env$A1),
+         Moisture   = parcial(dune.env$Moisture),
+         Management = as.numeric(dune.env$Management[1] != dune.env$Management[2]),
+         Use        = parcial(dune.env$Use),
+         Manure     = parcial(dune.env$Manure))
+round(d_k, 3)
+mean(d_k)                                    # distancia de Gower
+```
+
+Ahora con `daisy()`, que reconoce el tipo de cada columna por su clase en R:
+
+```{r}
+#| label: gower-daisy
+d_gower <- daisy(dune.env, metric = "gower")
+round(as.matrix(d_gower)["1", "2"], 3)
+attr(d_gower, "Types")   # I = cuantitativa, O = ordinal, N = nominal
+```
+
+::: {.callout-important}
+## R decide según la clase de la columna
+
+Si el manejo está codificado como 1, 2, 3, 4 y no lo conviertes con `factor()`, R lo tratará como un número y creerá que 4 está lejos de 1. Revisa `str()` antes de calcular cualquier distancia. Ningún mensaje te va a avisar.
+:::
+
+## Ver la matriz completa
+
+```{r}
+#| label: fig-gower
+#| fig-cap: "Distancia de Gower entre las 20 parcelas, ordenadas por tipo de manejo."
+#| fig-width: 7.5
+#| fig-height: 6.2
+orden <- order(dune.env$Management, dune.env$Moisture)
+nombres <- paste(dune.env$Management, rownames(dune.env))[orden]
+m <- as.matrix(d_gower)[orden, orden]
+celdas <- expand.grid(x = nombres, y = nombres)   # x cambia más rápido
+celdas$d <- as.vector(m)
+
+ggplot(celdas, aes(x, y, fill = d)) +
+  geom_tile() +
+  scale_y_discrete(limits = rev) +
+  scale_fill_viridis_c(direction = -1) +
+  coord_equal() +
+  labs(x = NULL, y = NULL, fill = "Gower") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1))
+```
+
+Los bloques oscuros son grupos de parcelas distintas entre sí, y los claros, parecidas. En la diagonal se distinguen manejos homogéneos y otros variados: las parcelas de conservación (`NM`), por ejemplo, incluyen secas y muy húmedas.
+
+# Modo R: ¿se parecen las variables?
+
+Hasta aquí comparamos **sitios** (modo Q: las filas). La misma tabla permite comparar **variables** (modo R: las columnas), y para eso se usa la correlación. Sirve para detectar la redundancia de la que hablamos arriba.
+
+```{r}
+#| label: fig-correlacion
+#| fig-cap: "Correlación de Spearman entre las variables de varechem."
+#| fig-width: 8
+#| fig-height: 6.5
+r_s <- cor(varechem, method = "spearman")
+celdas_r <- expand.grid(x = colnames(r_s), y = colnames(r_s))
+celdas_r$r <- as.vector(r_s)
+
+ggplot(celdas_r, aes(x, y, fill = r)) +
+  geom_tile() +
+  geom_text(aes(label = sprintf("%.1f", round(r, 1) + 0), color = r < 0.3), size = 3,
+            show.legend = FALSE) +
+  scale_y_discrete(limits = rev) +
+  scale_fill_viridis_c(limits = c(-1, 1)) +
+  scale_color_manual(values = c("TRUE" = "white", "FALSE" = "black")) +
+  coord_equal() +
+  labs(x = NULL, y = NULL, fill = "Spearman") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+Hay un bloque de nutrientes que suben y bajan juntos (P, K, Ca, Mg, S, Zn) y otro par muy unido, Al y Fe (0.89). En una distancia estandarizada, el primer bloque vota seis veces.
+
+## Pearson, Spearman y un sitio que cambia todo
+
+::: {.callout-note}
+## Predice antes de ejecutar (5)
+
+¿Los suelos con más calcio deberían tener pH más alto o más bajo?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-ph-calcio
+#| fig-cap: "Calcio contra pH en los 24 sitios. Se rotulan los sitios extremos."
+#| fig-width: 7
+#| fig-height: 4.5
+extremos <- varechem[varechem$pH > 3 | varechem$Ca > 900, ]
+
+ggplot(varechem, aes(Ca, pH)) +
+  geom_point(color = viridisLite::viridis(1, begin = 0.35), size = 2) +
+  geom_text(data = extremos, aes(label = rownames(extremos)), vjust = -0.8) +
+  expand_limits(y = 3.65) +
+  labs(x = "Calcio", y = "pH")
+```
+
+```{r}
+#| label: ph-calcio
+sin_extremo <- varechem[varechem$pH < 3.6, ]
+round(c(
+  pearson         = cor(varechem$Ca, varechem$pH),
+  spearman        = cor(varechem$Ca, varechem$pH, method = "spearman"),
+  pearson_sin_11  = cor(sin_extremo$Ca, sin_extremo$pH)
+), 2)
+```
+
+Con todos los sitios, Pearson dice que no hay relación (0.09). Sin el sitio 11, la relación es negativa (−0.40). Spearman, que solo mira el orden, queda en −0.25. **Un sitio de 24 decidió la conclusión.** Antes de reportar una correlación, dibújala.
+
+¿Se retira el sitio 11? No por ser incómodo. Se revisa si es un error de medición y, si no lo es, se reporta con y sin él.
+
+# Taller: tus propios sitios
+
+Cada estudiante trabaja con 14 de los 24 sitios de `varechem` y 12 de las 20 parcelas de `dune.env`.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_suelos   <- varechem[sort(sample(1:24, 14)), ]
+mis_praderas <- dune.env[sort(sample(1:20, 12)), ]
+
+rownames(mis_suelos)
+mis_praderas
+```
+
+**Pregunta 1 (predicción).** Mira `mis_praderas` sin calcular nada. ¿Cuáles dos parcelas esperas que sean las más distintas con Gower? ¿Qué variables lo deciden?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Con `mis_suelos`, calcula el porcentaje que aporta cada variable a la distancia cruda, y el par de sitios más parecido con datos crudos y estandarizados.
+
+```{r}
+#| label: taller-calculo
+# Completa aquí. Pista: reutiliza el código de la sección 4.1 y la función vecino().
+```
+
+> Respuesta:
+
+**Pregunta 3 (comparación).** Calcula Gower solo con tus 12 parcelas y busca dos parcelas cuya distancia **cambie** respecto a la matriz de las 20. Las parcelas son las mismas: ¿por qué cambia? Si ninguna cambia, explica qué tiene tu subconjunto para que eso ocurra.
+
+```{r}
+#| label: taller-gower
+mis_d_gower <- as.matrix(daisy(mis_praderas, metric = "gower"))
+de_las_20   <- as.matrix(d_gower)[rownames(mis_praderas), rownames(mis_praderas)]
+
+# Compara aquí las dos matrices.
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Agrega a `mis_suelos` tres copias de la columna `Ca` con otro nombre, como si el laboratorio reportara el calcio en cuatro unidades. Recalcula la Euclidiana estandarizada. ¿Cambia el par más parecido? ¿Qué harías con un grupo de variables muy correlacionadas en tu tabla?
+
+```{r}
+#| label: taller-sensibilidad
+con_copias <- cbind(mis_suelos, Ca2 = mis_suelos$Ca * 10,
+                    Ca3 = mis_suelos$Ca / 20, Ca4 = mis_suelos$Ca + 5)
+
+# Recalcula aquí y compara.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Haz la lista de las variables ambientales de tu tesis y clasifica cada una: cuantitativa, ordinal o nominal. ¿Qué distancia usarías? Nombra dos variables que midan casi lo mismo y di cuál dejarías.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega necesitaba una distancia para `dune.env`, recibió un error por las columnas de texto y lo "arregló" convirtiendo todo a números. Concluyó: *"Las parcelas de conservación (NM) son más parecidas a las de afición (HF) que a las biológicas (BF). El manejo biológico no acerca la pradera a su estado natural."*
+
+```{r}
+#| label: analisis-malo
+numeros <- as.data.frame(lapply(dune.env, as.numeric))
+head(numeros, 3)
+
+# Distancia promedio entre tipos de manejo
+round(meandist(dist(numeros), dune.env$Management)[, ], 2)["NM", ]
+```
+
+**Pregunta 6.** Hay **dos** errores en el cálculo de la distancia. Encuéntralos (pista: mira `levels(dune.env$Management)` y piensa de dónde sale el orden), corrige el análisis y di si la conclusión se mantiene. Después discute: aun con la distancia correcta, ¿estos datos hablan de "estado natural"?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Tipo de cada variable (cuantitativa, ordinal, nominal) | | | |
+| Transformación antes de estandarizar | | | |
+| Coeficiente de distancia | | | |
+| Variables redundantes | | | |
+| Correlación (Pearson o Spearman) | | | |
+
+# Cierre
+
+- En datos ambientales el cero suele ser una medida, así que se usan coeficientes simétricos. En datos de especies, no.
+- La Euclidiana sin estandarizar obedece a la variable con mayor varianza. En `varechem`, el calcio decide el 69 %.
+- Gower permite mezclar tipos de variables porque lleva cada diferencia a una escala de 0 a 1. Depende del rango observado, así que cambia con el conjunto de sitios.
+- El modo R compara variables y descubre redundancia. Dibuja siempre la nube de puntos antes de creerle a una correlación.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu tabla de aportes y responder una pregunta como estas: ¿qué pasa con la Euclidiana estandarizada si mides el calcio en otras unidades? ¿Qué le hace a Gower una parcela con un valor extremo de `A1`? ¿Por qué no usarías Gower con abundancias de especies?
+:::
+
+**Próxima sesión (12).** Agrupamiento jerárquico y correlación cofenética, con los dendrogramas del río Doubs.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 3.
+- Gloor, G. B., Macklaim, J. M., Pawlowsky-Glahn, V. y Egozcue, J. J. (2017). Microbiome datasets are compositional: and this is not optional. *Frontiers in Microbiology* 8: 2224. <https://doi.org/10.3389/fmicb.2017.02224>
+- Gower, J. C. (1971). A general coefficient of similarity and some of its properties. *Biometrics* 27: 857–871. <https://doi.org/10.2307/2528823>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 7.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

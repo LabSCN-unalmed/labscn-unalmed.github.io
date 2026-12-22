@@ -1,0 +1,421 @@
+---
+title: "¿Qué tan parecidos son dos tramos de un río?"
+subtitle: "Sesión 10 · Semejanza entre comunidades: el problema del doble cero"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    html-math-method: mathml
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si dos sitios de un río no tienen ninguna especie de pez, ¿eso los hace parecidos?
+
+**Al terminar podrás:**
+
+1. Explicar por qué la ausencia compartida de una especie no es evidencia de semejanza ecológica.
+2. Calcular la distancia Euclidiana, Jaccard, Bray-Curtis y Hellinger en R con `vegan`.
+3. Elegir un coeficiente para datos de abundancia y defender la elección por escrito.
+
+**Lecturas.** Principal: Legendre y De Cáceres (2013), *Ecology Letters* 16: 951–963. Apoyo: L&L (2012) cap. 7; NEwR (2018) 3.2, 3.3.1 y 3.3.2.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 15 min · Intuición con tres sitios, 30 min · Doubs, 45 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron, crea un proyecto si no lo tienes y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(vegan)     # distancias, transformaciones y casi todo el curso
+library(ggplot2)   # gráficos
+library(ggdendro)  # dendrogramas con ggplot2
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de sitios en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Un río cambia de la cabecera a la desembocadura: el agua se calienta, baja el oxígeno, aumenta el caudal y aparecen otras especies. Para describir ese cambio necesitamos un número que diga **qué tan distinta es la comunidad de peces de dos sitios**. Ese número es un coeficiente de semejanza (o su complemento, una distancia).
+
+El problema es que hay muchos coeficientes y no todos responden la misma pregunta. Hoy veremos que elegir mal no da un error en R: da una respuesta equivocada que parece razonable.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en el río que mejor conoces. Un tramo alto con truchas y un tramo bajo, contaminado, con muy pocos peces. ¿Crees que una medida "objetiva" de distancia podría decir que esos dos tramos se parecen? Escribe tu respuesta en una línea, sin ejecutar nada todavía.
+
+> Mi predicción:
+:::
+
+# Intuición con tres sitios y tres especies
+
+## La paradoja de las abundancias
+
+Empecemos con una tabla tan pequeña que se puede resolver a mano.
+
+```{r}
+#| label: juguete
+juguete <- data.frame(
+  sp1 = c(0, 1, 0),
+  sp2 = c(1, 0, 4),
+  sp3 = c(1, 0, 4),
+  row.names = c("A", "B", "C")
+)
+juguete
+```
+
+Los sitios A y C tienen **exactamente las mismas especies**; C solo tiene más individuos. B no comparte ninguna especie con A.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Qué par de sitios debería estar más cerca: A–B o A–C? ¿Y qué crees que dirá la distancia Euclidiana, la de la regla y el teorema de Pitágoras?
+
+> Ecológicamente, el par más parecido es:
+>
+> La distancia Euclidiana dirá:
+:::
+
+```{r}
+#| label: juguete-euclid
+dist(juguete)   # Euclidiana
+```
+
+La distancia Euclidiana pone a A más cerca de B (1.73) que de C (4.24). Mide diferencias de **cantidad**, y A y B tienen pocos individuos. Para la ecología esto es al revés: A y C tienen la misma composición. A esta situación se le conoce como la paradoja de Orlóci (L&L 2012, sección 7.4).
+
+```{r}
+#| label: juguete-otros
+round(vegdist(juguete, method = "bray"), 2)              # Bray-Curtis
+round(dist(decostand(juguete, method = "hellinger")), 2) # Hellinger
+```
+
+Bray-Curtis y Hellinger dan la distancia máxima entre A y B, porque no comparten nada. Hellinger, además, dice que A y C son idénticos en composición relativa (distancia 0): las dos especies están en la misma proporción en ambos sitios.
+
+## El doble cero
+
+Ahora tomemos solo dos sitios y contemos cuatro casos para cada especie:
+
+|                     | Especie presente en el sitio 2 | Especie ausente en el sitio 2 |
+|---------------------|:---:|:---:|
+| **Presente en el sitio 1** | *a* (compartida) | *b* |
+| **Ausente en el sitio 1**  | *c* | *d* (**doble cero**) |
+
+Una especie que falta en ambos sitios (*d*) puede faltar por razones muy distintas: en uno hace demasiado frío y en el otro hay demasiada contaminación. Que falte en los dos **no dice que los sitios se parezcan**. Por eso, para datos de especies, preferimos coeficientes **asimétricos**, que ignoran *d*.
+
+Veámoslo con dos coeficientes de presencia-ausencia:
+
+- Coincidencia simple (simétrico): $S = \dfrac{a + d}{a + b + c + d}$
+- Jaccard (asimétrico): $S_J = \dfrac{a}{a + b + c}$
+
+```{r}
+#| label: doble-cero
+sitio1 <- c(1, 1, 0, 0)
+sitio2 <- c(1, 0, 1, 0)
+
+semejanzas <- function(x, y) {
+  a <- sum(x == 1 & y == 1)
+  b <- sum(x == 1 & y == 0)
+  c <- sum(x == 0 & y == 1)
+  d <- sum(x == 0 & y == 0)
+  c(coincidencia_simple = (a + d) / (a + b + c + d),
+    jaccard             = a / (a + b + c))
+}
+
+semejanzas(sitio1, sitio2)
+
+# Agregamos 20 especies que no están en ninguno de los dos sitios
+semejanzas(c(sitio1, rep(0, 20)), c(sitio2, rep(0, 20)))
+```
+
+Con solo **agregar especies ausentes** a la lista, la coincidencia simple pasa de 0.50 a 0.92: los sitios "se volvieron" casi iguales sin que cambiara nada en el agua. Jaccard sigue en 0.33. En una lista regional de especies, la mayoría de las celdas son ceros, así que este efecto no es teórico.
+
+::: {.callout-warning}
+## La distancia Euclidiana también cuenta los dobles ceros
+
+La Euclidiana no suma semejanza por los dobles ceros, pero los trata como "acuerdo perfecto" (diferencia 0), y por eso dos sitios pobres en especies quedan cerca solo por ser pobres. Es lo que veremos ahora con datos reales.
+:::
+
+# Los peces del río Doubs
+
+Usamos los datos del curso: 30 sitios a lo largo del río Doubs (Francia y Suiza), con 27 especies de peces y 11 variables ambientales (Verneaux 1973; NEwR, cap. 2).
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+dim(peces)
+```
+
+## Un sitio sin peces
+
+```{r}
+#| label: sitio-vacio
+rowSums(peces)
+```
+
+El sitio 8 no tiene ningún pez, así que no hay comunidad que comparar. Bray-Curtis tendría que dividir 0 entre 0: `vegdist()` avisa que esas disimilitudes no tienen sentido y le asigna 1 con todos los sitios. Hellinger lo deja como una fila de ceros, a la misma distancia (1) de todos. Y para la Euclidiana sería "el más parecido" a todos los sitios pobres. Lo retiramos y lo dejamos anotado en la bitácora (sección 7).
+
+```{r}
+#| label: quitar-vacio
+peces <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+nrow(peces)
+```
+
+## Cuatro coeficientes, cuatro preguntas
+
+| Coeficiente | Usa | Doble cero | Pregunta que responde |
+|---|---|---|---|
+| Euclidiana sobre abundancias crudas | Abundancias | Lo cuenta como acuerdo | ¿Difieren en número de individuos? |
+| Jaccard ($1 - S_J$) | Presencia-ausencia | Lo ignora | ¿Comparten especies? |
+| Bray-Curtis | Abundancias | Lo ignora | ¿Comparten individuos de las mismas especies? |
+| Hellinger (Euclidiana tras transformar) | Abundancias relativas | Lo ignora | ¿Tienen la misma composición relativa? |
+
+```{r}
+#| label: cuatro-distancias
+d_euc  <- dist(peces)
+d_jac  <- vegdist(peces, method = "jaccard", binary = TRUE)
+d_bray <- vegdist(peces, method = "bray")
+d_hel  <- dist(decostand(peces, method = "hellinger"))
+```
+
+## Cabecera contra tramo contaminado
+
+El sitio 1 está en la cabecera y solo tiene truchas (*Salmo trutta*, `Satr`). Los sitios 23 a 25 están río abajo de la ciudad de Montbéliard, en un tramo con mucha contaminación orgánica, y tienen pocos peces. El sitio 5 está cerca de la cabecera y comparte truchas con el sitio 1.
+
+```{r}
+#| label: comparar-sitios
+sitios <- c("1", "5", "23", "24", "25")
+peces[sitios, colSums(peces[sitios, ]) > 0]
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿El sitio 1 quedará más cerca del sitio 5 o del 23 con cada uno de los cuatro coeficientes?
+
+> Euclidiana: 1 está más cerca de ...
+>
+> Jaccard, Bray-Curtis, Hellinger:
+:::
+
+```{r}
+#| label: tabla-sitio1
+distancias_sitio1 <- function(d) round(as.matrix(d)["1", c("5", "23", "24", "25")], 2)
+
+rbind(
+  Euclidiana  = distancias_sitio1(d_euc),
+  Jaccard     = distancias_sitio1(d_jac),
+  Bray_Curtis = distancias_sitio1(d_bray),
+  Hellinger   = distancias_sitio1(d_hel)
+)
+```
+
+Con la Euclidiana, la cabecera (sitio 1) queda casi tres veces más cerca del sitio 23, con el que **no comparte ninguna especie**, que del sitio 5, con el que comparte la trucha. Lo que la Euclidiana "ve" es que los dos tienen pocos peces. Los tres coeficientes asimétricos dan la distancia máxima (1 en Jaccard y Bray-Curtis, $\sqrt{2} \approx 1.41$ en Hellinger) entre el sitio 1 y los sitios contaminados.
+
+## ¿Qué coeficiente sigue mejor el gradiente del río?
+
+Si la comunidad cambia gradualmente aguas abajo, la distancia ecológica entre dos sitios debería crecer con la distancia que los separa a lo largo del río (`das`, en km).
+
+```{r}
+#| label: fig-gradiente
+#| fig-cap: "Distancia entre comunidades contra separación a lo largo del río. Cada punto es un par de sitios."
+#| fig-width: 9
+#| fig-height: 7
+separacion <- dist(ambiente$das)
+lista <- list(Euclidiana = d_euc, Jaccard = d_jac,
+              `Bray-Curtis` = d_bray, Hellinger = d_hel)
+
+# Una tabla larga: una fila por par de sitios y por coeficiente
+pares <- do.call(rbind, lapply(names(lista), function(nombre) {
+  rho <- cor(lista[[nombre]], separacion, method = "spearman")
+  data.frame(
+    coeficiente = sprintf("%s (rho de Spearman = %.2f)", nombre, rho),
+    separacion  = as.vector(separacion),
+    distancia   = as.vector(lista[[nombre]])
+  )
+}))
+pares$coeficiente <- factor(pares$coeficiente, levels = unique(pares$coeficiente))
+
+ggplot(pares, aes(x = separacion, y = distancia, colour = coeficiente)) +
+  geom_point(alpha = 0.5, size = 1.5) +
+  facet_wrap(~ coeficiente, scales = "free_y") +
+  scale_colour_viridis_d(end = 0.85, guide = "none") +
+  labs(x = "Separación a lo largo del río (km)", y = "Distancia")
+```
+
+Fíjate en dos cosas: la forma de la nube (¿sube y se aplana, o sube sin techo?) y los puntos que se salen del patrón. En la Euclidiana, el techo no existe: la distancia crece con la abundancia total, no solo con la diferencia de composición. Jaccard, Bray-Curtis y Hellinger tienen un máximo, que se alcanza cuando dos sitios no comparten especies.
+
+::: {.callout-caution}
+## No elijas por el rho más alto
+
+El coeficiente de Spearman resume la tendencia, pero no es un criterio para elegir la distancia. La elección se justifica por la **pregunta** y por el **tipo de dato** (tabla de la sección 4.2). Un rho alto con un coeficiente inadecuado sigue siendo una respuesta a otra pregunta.
+:::
+
+# Taller: tu propio tramo del río
+
+Cada estudiante trabaja con 15 de los 29 sitios con peces, elegidos a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 15)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]   # quita especies ausentes en tu tramo
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+
+dim(mis_peces)
+```
+
+**Pregunta 1 (predicción).** Antes de calcular nada, mira `mis_sitios` y `mi_ambiente$das`. ¿Cuáles dos sitios de tu subconjunto esperas que sean los más distintos con Bray-Curtis? ¿Por qué?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Calcula las cuatro distancias para tu subconjunto y encuentra, para cada una, el par de sitios más parecido.
+
+```{r}
+#| label: taller-calculo
+# Pista: which(as.matrix(d) == min(d), arr.ind = TRUE) encuentra el mínimo,
+# pero recuerda que la diagonal es 0.
+mis_d_bray <- vegdist(mis_peces, method = "bray")
+
+# Completa aquí las otras tres distancias y busca el par más parecido.
+```
+
+**Pregunta 3 (comparación).** ¿Coinciden los cuatro coeficientes en el par más parecido? Si no, explica qué propiedad del coeficiente (tabla de la sección 4.2) produce la diferencia, usando las abundancias reales de esos sitios.
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Agrega a `mis_peces` diez columnas de ceros (especies de la región que no aparecen en tu tramo) y recalcula las cuatro distancias. ¿Cuáles cambian y cuáles no? Relaciónalo con la sección 3.2.
+
+```{r}
+#| label: taller-sensibilidad
+ceros <- matrix(0, nrow = nrow(mis_peces), ncol = 10,
+                dimnames = list(rownames(mis_peces), paste0("ausente", 1:10)))
+mis_peces_ampliada <- cbind(mis_peces, ceros)
+
+# Recalcula aquí y compara, por ejemplo con all.equal(d_antes, d_despues).
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Piensa en el bosque, la cuenca o el suelo de tu tesis. Nombra una situación concreta en la que dos de tus parcelas o muestras compartirían muchas ausencias por razones distintas. ¿Qué coeficiente usarías y por qué?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega presentó este análisis en un seminario y concluyó: *"La cabecera del río (sitio 1) se agrupa con el tramo contaminado (sitios 23 a 25), lo que sugiere que la cabecera ya muestra señales de degradación."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Dendrograma del colega (no lo uses como modelo)."
+#| fig-width: 8
+#| fig-height: 4.5
+grupos_colega <- hclust(dist(peces), method = "average")
+grupo <- cutree(grupos_colega, k = 4)
+grupo[c("1", "23", "24", "25")]   # mismo grupo
+
+# Dendrograma con ggplot2: ramas de dendro_data() y etiquetas coloreadas por grupo
+dendro <- dendro_data(grupos_colega)
+etiquetas <- label(dendro)
+etiquetas$grupo <- factor(grupo[as.character(etiquetas$label)])
+
+ggplot() +
+  geom_segment(data = segment(dendro), aes(x = x, y = y, xend = xend, yend = yend)) +
+  geom_text(data = etiquetas, aes(x = x, y = y, label = label, colour = grupo),
+            vjust = 1.5, size = 3.5, fontface = "bold") +
+  scale_colour_viridis_d(end = 0.85) +
+  scale_y_continuous(expand = expansion(mult = c(0.08, 0.02))) +
+  labs(title = "Peces del Doubs", x = NULL, y = "Altura", colour = "Grupo (k = 4)") +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        panel.grid = element_blank())
+```
+
+**Pregunta 6.** Encuentra el error, explica en dos o tres frases por qué la conclusión no se sostiene y corrige el código con el coeficiente que tú elegirías. Compara los dos dendrogramas y di qué cambió en la posición del sitio 1. (El agrupamiento jerárquico se ve a fondo en la sesión 12; aquí basta con mirar qué sitios quedan juntos.)
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Sitios sin especies | Retirar el sitio 8 | | |
+| Tipo de dato (abundancia o presencia-ausencia) | | | |
+| Coeficiente de distancia | | | |
+| Transformación previa (si aplica) | | | |
+
+# Cierre
+
+- La ausencia compartida de una especie no es evidencia de que dos sitios se parezcan. Para datos de especies se usan coeficientes asimétricos.
+- La distancia Euclidiana sobre abundancias crudas mide diferencias de cantidad y puede juntar sitios que no comparten ninguna especie.
+- Jaccard, Bray-Curtis y Hellinger responden preguntas distintas. Elegir uno es una decisión ecológica que se escribe en la bitácora.
+- La transformación de Hellinger (sesión 4) más la distancia Euclidiana da una distancia apta para especies. Volveremos a ella en la PCA y la RDA.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu gráfico de distancias contra separación y responder una pregunta como estas: ¿qué pasaría con tu par de sitios más parecido si usaras presencia-ausencia en vez de abundancias? ¿Por qué Hellinger da 0 entre A y C en el ejemplo de juguete? ¿Qué cambia si no retiras el sitio 8?
+:::
+
+**Próxima sesión (11).** Semejanza con variables ambientales y mixtas: Euclidiana estandarizada y Gower, con `varechem` y `dune.env`.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 3.
+- Legendre, P. y De Cáceres, M. (2013). Beta diversity as the variance of community data: dissimilarity coefficients and partitioning. *Ecology Letters* 16: 951–963. <https://doi.org/10.1111/ele.12141>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 7.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

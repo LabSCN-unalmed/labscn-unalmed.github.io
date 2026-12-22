@@ -1,0 +1,462 @@
+---
+title: "¿Desde dónde hay que mirar una nube de sitios?"
+subtitle: "Sesión 7 · Álgebra de matrices visual y el esquema de dualidad"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Once variables no caben en una hoja de papel. ¿Existe un ángulo desde el que una sola sombra muestre casi todo?
+
+**Al terminar podrás:**
+
+1. Ver una tabla como una nube de puntos y calcular distancias entre sitios.
+2. Explicar con un dibujo qué son los vectores y los valores propios, sin resolver ecuaciones.
+3. Reconocer las partes de un objeto `dudi` de `ade4` y saber de dónde sale cada una.
+
+**Lecturas.** Principal: Greenacre y Primicerio (2013), *Multivariate Analysis of Ecological Data*, apéndice A. Apoyo: L&L (2012) 2.2 a 2.11; NEwR (2018) 5.2 y 5.7; TEA (2018) cap. 3, A.1 y A.2.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Geometría con cinco sitios, 50 min · Doubs y el objeto `dudi`, 30 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre tu proyecto en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ade4)      # objetos dudi: el esquema de dualidad
+library(ggplot2)   # gráficos
+library(ggrepel)   # etiquetas que no se montan unas sobre otras
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Con dos variables, un gráfico muestra todo: cada sitio es un punto y los sitios parecidos quedan cerca. Con once variables cada sitio sigue siendo un punto, pero en un espacio de once dimensiones que nadie puede ver. Lo que sí podemos ver es su **sombra** sobre un plano.
+
+No todas las sombras sirven. La de una mano puede parecer una mano o un palo, según el ángulo de la luz. La ordenación (sesiones 14 a 17) consiste en buscar el ángulo que conserva la mayor parte de la forma. Hoy veremos cómo se encuentra ese ángulo.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Imagina una nube de puntos alargada, como un tabaco, flotando en el salón. ¿Desde dónde la iluminarías para que su sombra en la pared conserve lo más posible las distancias entre los puntos? ¿Y para perder la mayor cantidad de información?
+
+> Mi respuesta:
+:::
+
+# Geometría con cinco sitios
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+```
+
+Usamos cinco sitios y dos variables con las mismas unidades (mg/L): el oxígeno y la demanda biológica de oxígeno.
+
+```{r}
+#| label: cinco-sitios
+X <- as.matrix(ambiente[c("1", "5", "15", "23", "30"), c("oxy", "bdo")])
+X
+```
+
+## Una fila es un punto; la distancia es una regla
+
+La distancia Euclidiana entre dos sitios es el teorema de Pitágoras: diferencia en oxígeno al cuadrado, más diferencia en DBO al cuadrado, y raíz.
+
+```{r}
+#| label: pitagoras
+sqrt((X["1", "oxy"] - X["23", "oxy"])^2 + (X["1", "bdo"] - X["23", "bdo"])^2)
+
+round(dist(X), 1)   # todas las parejas
+```
+
+Con once variables se suman once diferencias en vez de dos. La fórmula no cambia, y por eso la geometría funciona aunque no podamos dibujarla.
+
+## Centrar: mover el origen al medio de la nube
+
+```{r}
+#| label: centrar
+Xc <- scale(X, center = TRUE, scale = FALSE)   # restar la media de cada columna
+round(Xc, 2)
+
+all.equal(c(dist(X)), c(dist(Xc)))             # las distancias no cambian
+```
+
+Centrar es mover la hoja de papel, no los puntos. Desde ahora cada sitio es una **flecha** que sale del centro.
+
+## Multiplicar matrices: resumir la nube en una tabla pequeña
+
+Multiplicar dos matrices es cruzar filas con columnas, multiplicar y sumar. El producto más útil del curso es el de una tabla centrada por sí misma, $\mathbf{X}_c^\top \mathbf{X}_c$ (la $\top$ intercambia filas y columnas). Al dividirlo por $n-1$ da la matriz de **covarianzas**:
+
+```{r}
+#| label: covarianza
+S <- t(Xc) %*% Xc / (nrow(Xc) - 1)   # %*% es la multiplicación de matrices
+round(S, 2)
+
+all.equal(S, cov(X))                 # es lo que hace cov()
+```
+
+En la diagonal están las varianzas: cuánto se estira la nube a lo largo de cada variable. Fuera de ella está la covarianza, que es negativa: a más DBO, menos oxígeno. Son los mismos desvíos multiplicados de la sesión 6.
+
+## Una matriz mueve flechas
+
+Al multiplicar la matriz `S` por una flecha se obtiene otra flecha, por lo general con distinto largo **y distinta dirección**. Veamos qué les hace a 36 flechas de largo 1 que apuntan a todos lados.
+
+```{r}
+#| label: fig-flechas
+#| fig-cap: "Izquierda: flechas de largo 1 en todas las direcciones. Derecha: las mismas flechas después de multiplicarlas por S, reducidas con un mismo factor para que quepan. En rojo, las únicas direcciones que no giran."
+#| fig-width: 9
+#| fig-height: 4.8
+angulos <- seq(0, 2 * pi, length.out = 37)[-37]
+antes   <- cbind(cos(angulos), sin(angulos))
+despues <- antes %*% S
+propias <- eigen(S)
+factor_escala <- max(propias$values)   # para dibujar los dos paneles a la misma escala
+
+tabla_flechas <- function(M, panel, tipo) {
+  data.frame(oxy = M[, 1], bdo = M[, 2], panel = panel, tipo = tipo)
+}
+flechas <- rbind(
+  tabla_flechas(antes,   "Antes",                "giran"),
+  tabla_flechas(despues / factor_escala, "Después de aplicar S", "giran"),
+  tabla_flechas(t(propias$vectors), "Antes",     "no giran"),
+  tabla_flechas(t(propias$vectors %*% diag(propias$values)) / factor_escala,
+                "Después de aplicar S", "no giran")
+)
+
+ggplot(flechas, aes(xend = oxy, yend = bdo, colour = tipo, linewidth = tipo)) +
+  geom_segment(x = 0, y = 0, arrow = arrow(length = unit(0.15, "cm"))) +
+  facet_wrap(~ panel) +
+  coord_equal() +
+  scale_colour_manual(values = c("giran" = "grey65", "no giran" = "firebrick")) +
+  scale_linewidth_manual(values = c("giran" = 0.4, "no giran" = 1)) +
+  labs(x = "Oxígeno", y = "DBO", colour = NULL, linewidth = NULL) +
+  theme(legend.position = "bottom")
+```
+
+El círculo se convirtió en una elipse muy alargada. Casi todas las flechas giraron hacia el eje largo. Pero hay dos direcciones que **no giran**, solo se estiran:
+
+- Esas direcciones son los **vectores propios** (*eigenvectors*).
+- Cuánto se estira cada una es su **valor propio** (*eigenvalue*).
+
+En símbolos, $\mathbf{S}\mathbf{u} = \lambda \mathbf{u}$: aplicar la matriz a la flecha $\mathbf{u}$ es lo mismo que multiplicarla por el número $\lambda$. Comprobémoslo:
+
+```{r}
+#| label: eigen
+propias
+
+u1 <- propias$vectors[, 1]        # primer vector propio
+c(S %*% u1)                       # aplicar la matriz...
+propias$values[1] * u1            # ...es solo estirar
+```
+
+## Los vectores propios son los ejes de la nube
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Sobre un papel, dibuja los cinco sitios (oxígeno en horizontal, DBO en vertical). Traza la recta que atraviesa la nube por su lado más largo. ¿Cuál variable pesa más en esa dirección?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-ejes
+#| fig-cap: "Los cinco sitios centrados, los dos vectores propios (flechas) y la proyección de cada sitio sobre el primer eje (líneas punteadas)."
+#| fig-width: 6
+#| fig-height: 7
+puntaje1   <- c(Xc %*% u1)                  # posición de cada sitio sobre el eje 1
+proyeccion <- outer(puntaje1, u1)           # ese punto, dibujado en el plano original
+
+nube <- data.frame(Xc, px = proyeccion[, 1], py = proyeccion[, 2], sitio = rownames(X))
+ejes <- data.frame(t(propias$vectors) * 5, eje = c("Eje 1", "Eje 2"))
+
+ggplot(nube, aes(x = oxy, y = bdo)) +
+  geom_abline(intercept = 0, slope = u1[2] / u1[1], colour = "grey70") +
+  geom_segment(aes(xend = px, yend = py), linetype = "dotted") +
+  geom_segment(data = ejes, aes(x = 0, y = 0, xend = X1, yend = X2, colour = eje),
+               linewidth = 1, arrow = arrow(length = unit(0.25, "cm"))) +
+  geom_point(size = 3) +
+  geom_text(aes(label = sitio), hjust = -0.8) +
+  scale_colour_viridis_d(end = 0.7) +
+  scale_x_continuous(expand = expansion(mult = 0.15)) +
+  coord_equal() +
+  labs(x = "Oxígeno centrado (mg/L)", y = "DBO centrada (mg/L)", colour = NULL)
+```
+
+El primer eje sigue el lado largo de la nube. El segundo es perpendicular y recoge lo que falta. La posición de cada sitio sobre un eje se llama **puntaje** (*score*), y se obtiene con una multiplicación de matrices:
+
+```{r}
+#| label: puntajes
+puntajes <- Xc %*% propias$vectors
+round(puntajes, 2)
+
+round(apply(puntajes, 2, var), 2)                          # varianza sobre cada eje...
+round(propias$values, 2)                                   # ...es el valor propio
+round(100 * propias$values / sum(propias$values), 1)       # porcentaje de cada eje
+```
+
+Este es el resultado central de la sesión: **el valor propio es la varianza de los sitios a lo largo de su eje**. Con el primer eje, una sola columna, conservamos el 95 % de la variación de dos. Eso que acabas de hacer es un análisis de componentes principales (PCA).
+
+::: {.callout-warning}
+## El signo de un eje no significa nada
+
+`eigen()` puede devolver un vector propio o su opuesto: los dos definen la misma recta. Si tu gráfico sale en espejo frente al de un compañero, ambos están bien. Lo que se interpreta es quién está cerca de quién y quién está en extremos opuestos.
+:::
+
+# De cinco sitios al río completo
+
+## Once variables, la misma receta
+
+Ahora las unidades son distintas (metros, km, mg/L), así que estandarizamos por columnas (sesión 4). La covarianza de variables estandarizadas es la **correlación**.
+
+```{r}
+#| label: eigen-completo
+lambda <- eigen(cor(ambiente))$values
+round(lambda, 2)
+sum(lambda)      # cada variable estandarizada aporta 1 de varianza
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Si las 11 variables no tuvieran **ninguna** correlación entre sí, ¿cuánto valdría cada valor propio? ¿Y si todas midieran exactamente lo mismo?
+
+> Mi respuesta:
+:::
+
+Los dos primeros ejes recogen 6.32 y 2.23 de un total de 11, es decir, el 78 %. Una hoja de papel conserva más de tres cuartas partes de lo que dicen once variables.
+
+## Anatomía de un objeto `dudi`
+
+El paquete `ade4` guarda todos sus análisis en un objeto con la misma estructura, llamado `dudi` (de *duality diagram*). Si entiendes este, entiendes los de las sesiones 14, 15, 22 y 23.
+
+```{r}
+#| label: dudi
+pca <- dudi.pca(ambiente, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
+names(pca)
+```
+
+| Elemento | Qué contiene | Con qué lo asocias hoy |
+|---|---|---|
+| `tab` | La tabla ya centrada y estandarizada | `Xc` |
+| `cw`, `lw` | Pesos de las columnas y de las filas | 1 por variable, 1/30 por sitio |
+| `eig` | Valores propios | Varianza en cada eje |
+| `c1` | Vectores propios (largo 1) | `propias$vectors` |
+| `li` | Puntajes de los sitios | `Xc %*% vectores` |
+| `co` | Coordenadas de las variables | `c1` por la raíz de `eig` |
+| `l1` | Puntajes de los sitios con varianza 1 | `li` dividido por la raíz de `eig` |
+
+No hay que creerlo: se puede verificar.
+
+```{r}
+#| label: verificar-dudi
+tabla <- as.matrix(pca$tab)
+
+c(eig = isTRUE(all.equal(pca$eig, lambda)),
+  li  = isTRUE(all.equal(tabla %*% as.matrix(pca$c1), as.matrix(pca$li),
+                         check.attributes = FALSE)),
+  co  = isTRUE(all.equal(as.matrix(pca$c1) %*% diag(sqrt(pca$eig[1:2])),
+                         as.matrix(pca$co), check.attributes = FALSE)))
+```
+
+::: {.callout-note collapse="true"}
+## Un detalle que confunde: n o n − 1
+
+`scale()` divide por $n-1$ para calcular la desviación estándar y `ade4` divide por $n$ (por eso el peso de cada sitio es 1/30). Los valores de `pca$tab` son un poco más grandes que los de `scale(ambiente)`, pero los valores propios de la correlación son los mismos (TEA, sección 3.5.1).
+:::
+
+## Dualidad: dos nubes, un solo análisis
+
+Una tabla se puede leer por filas o por columnas (sesión 2). Hay, entonces, dos nubes: 30 sitios en el espacio de las variables y 11 variables en el espacio de los sitios. ¿Hay que analizarlas por separado?
+
+```{r}
+#| label: dualidad
+por_variables <- eigen(t(tabla) %*% tabla / 30)$values   # matriz de 11 × 11
+por_sitios    <- eigen(tabla %*% t(tabla) / 30)$values   # matriz de 30 × 30
+
+round(por_variables[1:4], 3)
+round(por_sitios[1:4], 3)
+```
+
+Son los mismos valores propios. Las dos nubes comparten los ejes, y conocer una permite calcular la otra. Esa es la **dualidad**, y es la razón por la que en un biplot podemos dibujar sitios y variables juntos.
+
+```{r}
+#| label: fig-dualidad
+#| fig-cap: "Las dos caras del mismo análisis. Izquierda: los sitios (li). Derecha: las variables (co) dentro del círculo de correlaciones."
+#| fig-width: 10
+#| fig-height: 5
+sitios    <- data.frame(eje1 = pca$li[, 1], eje2 = pca$li[, 2],
+                        nombre = rownames(pca$li), panel = "Sitios (li)")
+variables <- data.frame(eje1 = pca$co[, 1], eje2 = pca$co[, 2],
+                        nombre = rownames(pca$co), panel = "Variables (co)")
+circulo   <- data.frame(eje1 = cos(seq(0, 2 * pi, length.out = 100)),
+                        eje2 = sin(seq(0, 2 * pi, length.out = 100)),
+                        panel = "Variables (co)")
+
+ggplot(mapping = aes(x = eje1, y = eje2)) +
+  geom_hline(yintercept = 0, colour = "grey80") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_path(data = circulo, colour = "grey60") +
+  geom_segment(data = variables, aes(x = 0, y = 0, xend = eje1, yend = eje2),
+               colour = "grey50", arrow = arrow(length = unit(0.15, "cm"))) +
+  geom_text_repel(data = variables, aes(label = nombre), size = 3.5) +
+  geom_point(data = sitios, aes(colour = as.integer(nombre)), size = 2) +
+  geom_text_repel(data = sitios, aes(label = nombre), size = 3, max.overlaps = 30, segment.colour = "grey70") +
+  facet_wrap(~ panel, scales = "free") +
+  scale_colour_viridis_c(end = 0.9) +
+  labs(x = "Eje 1", y = "Eje 2", colour = "Sitio") +
+  theme(aspect.ratio = 1)
+```
+
+La interpretación completa llega en la sesión 14. Por ahora basta con reconocer las piezas: cada punto es una fila de `li` y cada flecha una fila de `co`.
+
+# Taller: tus propios cinco sitios
+
+Cada estudiante trabaja con cinco sitios elegidos a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(sample(1:30, 5))
+
+mi_X <- as.matrix(ambiente[mis_sitios, c("oxy", "bdo")])
+mi_X
+```
+
+**Pregunta 1 (a mano).** Dibuja tus cinco sitios en papel milimetrado, marca el centro de la nube y traza a ojo el primer eje. Mide con regla la distancia entre dos sitios y compárala con `dist(mi_X)`. Adjunta la foto del dibujo.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Centra tu tabla, calcula la matriz de covarianzas con `%*%` y obtén sus vectores y valores propios. ¿Qué porcentaje de la variación recoge el primer eje? Compara la dirección con la de tu dibujo.
+
+```{r}
+#| label: taller-eigen
+mi_Xc <- scale(mi_X, center = TRUE, scale = FALSE)
+
+# Completa aquí:
+```
+
+> Respuesta:
+
+**Pregunta 3 (interpretación).** Proyecta tus sitios sobre el primer eje y ordénalos por su puntaje. ¿Qué significa ese orden en términos de calidad del agua? ¿Hay dos sitios que estén cerca sobre el eje 1 pero lejos en el plano?
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Estandariza tus dos variables y repite. Los vectores propios serán ±0.71 y ±0.71, sin importar los sitios que te tocaron. Compruébalo con los datos de un compañero y explica por qué ocurre siempre con **dos** variables estandarizadas. ¿Qué te dicen entonces los valores propios?
+
+```{r}
+#| label: taller-estandarizado
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Escoge tres variables de tu trabajo que sospeches que miden casi lo mismo. Si tuvieras razón, ¿cómo se vería la nube de puntos y cuántos valores propios serían grandes?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Una colega hizo su propio PCA "a mano" con el oxígeno y el pH de los 30 sitios. Concluyó: *"El primer eje explica el 98.8 % de la variación y las dos variables pesan casi lo mismo (0.77 y 0.64). El oxígeno y el pH forman un único gradiente, así que basta con medir uno de los dos."*
+
+```{r}
+#| label: analisis-malo
+Z <- as.matrix(ambiente[, c("oxy", "pH")])
+
+colega <- eigen(t(Z) %*% Z / (nrow(Z) - 1))
+round(100 * colega$values / sum(colega$values), 1)
+round(abs(colega$vectors[, 1]), 2)
+```
+
+**Pregunta 6.** Compara este código, línea por línea, con el de la sección 3.3: ¿qué paso falta? Dibuja los 30 sitios **con el origen (0, 0) incluido** en los ejes, agrega el vector propio de la colega y di hacia dónde apunta. Después calcula la correlación entre las dos variables y corrige el análisis. ¿Basta con agregar el paso que falta, o hay que decidir algo más, porque el oxígeno y el pH tienen unidades distintas?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Centrar o no | | | |
+| Estandarizar o no | | | |
+| Cuántos ejes conservar | | | |
+| Qué función usé (`eigen`, `dudi.pca`) | | | |
+
+# Cierre
+
+- Una tabla es una nube de puntos: cada sitio es un punto y cada variable un eje. La distancia entre sitios es Pitágoras con más términos.
+- Una matriz de covarianzas o de correlaciones resume la forma de la nube. Sus vectores propios son los ejes de la nube y sus valores propios, la varianza en cada uno.
+- Proyectar es multiplicar la tabla centrada por los vectores propios. Eso es un PCA.
+- Filas y columnas comparten los mismos valores propios (dualidad), y `ade4` guarda ambas caras en un objeto `dudi`.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu dibujo y tu primer eje, y responder una pregunta como estas: ¿qué pasa con los valores propios si mides la DBO en µg/L? ¿Qué forma tiene la nube si los dos valores propios son iguales? ¿Qué diferencia hay entre `li` y `co`?
+:::
+
+**Próxima sesión (8).** Con esto termina la nivelación. Empezamos diversidad: cuántas especies hay en una hectárea de Barro Colorado y por qué contarlas no basta.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Secciones 5.2 y 5.7.
+- Greenacre, M. y Primicerio, R. (2013). *Multivariate Analysis of Ecological Data*. Fundación BBVA. Apéndice A.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 2.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Cap. 3 y apéndice A.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

@@ -1,0 +1,441 @@
+---
+title: "¿Comparas comunidades o comparas tamaños de muestra?"
+subtitle: "Sesión 4 · Transformaciones y estandarización"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si en un sitio pescaste diez veces más que en otro, ¿cómo comparas sus comunidades sin que gane siempre el que tiene más peces?
+
+**Al terminar podrás:**
+
+1. Distinguir una transformación (valor por valor) de una estandarización (cada valor relativo a su fila o columna).
+2. Aplicar raíz, logaritmo, puntajes z y Hellinger en R, y calcular Hellinger a mano.
+3. Elegir el tratamiento según el tipo de tabla (especies o ambiente) y defender la elección en el Taller 1.
+
+**Lecturas.** Principal: NEwR (2018) cap. 3, en especial 3.5. Apoyo: Gloor et al. (2017), *Frontiers in Microbiology* 8: 2224; L&L (2012) 1.5; NEwR 2.2.4; TEA (2018) 2.4.8.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con tres sitios, 30 min · Doubs, 45 min · Inicio del Taller 1, 30 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre tu proyecto en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(vegan)     # decostand(): estandarizaciones para ecología
+library(ggplot2)   # gráficos
+library(tidyr)     # pasar tablas de formato ancho a largo
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Transformar datos suele parecer un truco para "cumplir la normalidad". En ecología numérica es otra cosa: es **decidir qué diferencias importan**. Al sacar la raíz de las abundancias decimos que pasar de 1 a 10 individuos importa más que pasar de 101 a 110. Al dividir por el total del sitio decimos que nos interesa la composición y no la cantidad.
+
+No hay transformación neutral. Tampoco lo es no transformar: ahí decidimos que la especie más abundante mande.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Dos parcelas de bosque. En la primera, 10 individuos: 5 robles y 5 encenillos. En la segunda, 100 individuos: 50 y 50. ¿Son iguales o distintas? ¿De qué depende tu respuesta?
+
+> Mi respuesta:
+:::
+
+# Intuición con tres sitios
+
+```{r}
+#| label: juguete
+juguete <- data.frame(
+  sp1 = c(1, 100, 0),
+  sp2 = c(4,  400, 3),
+  sp3 = c(0,   0, 2),
+  row.names = c("A", "B", "C")
+)
+juguete
+```
+
+B tiene las mismas especies que A, en las mismas proporciones, pero cien veces más individuos. C tiene pocos individuos, como A, y otra composición.
+
+## Transformar: cambiar cada valor por separado
+
+```{r}
+#| label: transformar
+sqrt(juguete)               # raíz cuadrada
+round(log1p(juguete), 2)    # log(y + 1)
+(juguete > 0) * 1           # presencia-ausencia
+```
+
+Las tres reducen la ventaja de los valores grandes, cada una con más fuerza que la anterior. La presencia-ausencia es el extremo: 1 y 400 valen lo mismo.
+
+::: {.callout-warning}
+## El logaritmo y los ceros
+
+`log(0)` da `-Inf` y daña cualquier cálculo posterior. Por eso se usa `log1p(y)`, que es log(y + 1) y deja el cero en cero. Pero sumar 1 **no** es inocente: su efecto depende de las unidades, como veremos en la sección 4.3.
+:::
+
+## Estandarizar: comparar cada valor con su fila o su columna
+
+La estandarización de Hellinger tiene dos pasos, ambos por **fila** (sitio):
+
+$$y'_{ij} = \sqrt{\frac{y_{ij}}{y_{i+}}}$$
+
+donde $y_{ij}$ es la abundancia de la especie $j$ en el sitio $i$, y $y_{i+}$ es el total del sitio.
+
+```{r}
+#| label: hellinger-a-mano
+proporciones <- juguete / rowSums(juguete)   # 1. dividir por el total del sitio
+hel_a_mano   <- sqrt(proporciones)           # 2. sacar la raíz
+
+round(hel_a_mano, 2)
+round(decostand(juguete, method = "hellinger"), 2)   # lo mismo con vegan
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Cuál par de sitios quedará más cerca en distancia Euclidiana **antes** y **después** de Hellinger? (Distancia Euclidiana: la de la regla.)
+
+> Antes:
+>
+> Después:
+:::
+
+```{r}
+#| label: juguete-distancias
+round(dist(juguete), 2)
+round(dist(hel_a_mano), 2)
+```
+
+Con los datos crudos, A y C son casi vecinos y B está lejísimos, solo porque tiene muchos individuos. Después de Hellinger, A y B son idénticos (distancia 0) y C es el diferente.
+
+::: {.callout-caution}
+## Lo que se gana y lo que se pierde
+
+Hellinger borra la abundancia total. Si tu pregunta es sobre productividad, biomasa o el efecto de la pesca, esa diferencia de cien veces **es** el resultado, y no deberías borrarla.
+:::
+
+# El río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces    <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+# El sitio 8 no tiene peces: no se puede dividir por su total (cero)
+peces    <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+dim(peces)
+```
+
+## Especies: ¿cuánto pesa la abundancia total?
+
+```{r}
+#| label: totales
+range(rowSums(peces))
+```
+
+El sitio más pobre suma 3 y el más rico 89. Al comparar abundancias crudas, buena parte de la "diferencia" entre sitios es esta.
+
+```{r}
+#| label: fig-especies
+#| fig-cap: "Trucha (Satr) y gobio (Gogo) a lo largo del río con cuatro tratamientos."
+#| fig-width: 9
+#| fig-height: 6.5
+tratamientos <- list(
+  "Clases originales"   = peces,
+  "Raíz cuadrada"       = sqrt(peces),
+  "Presencia-ausencia"  = decostand(peces, method = "pa"),
+  "Hellinger"           = decostand(peces, method = "hellinger")
+)
+
+perfil <- do.call(rbind, lapply(names(tratamientos), function(nombre) {
+  tabla <- tratamientos[[nombre]]
+  data.frame(tratamiento = nombre, das = ambiente$das,
+             Satr = tabla$Satr, Gogo = tabla$Gogo)
+}))
+perfil$tratamiento <- factor(perfil$tratamiento, levels = names(tratamientos))
+perfil <- pivot_longer(perfil, c(Satr, Gogo), names_to = "especie", values_to = "valor")
+
+ggplot(perfil, aes(x = das, y = valor, colour = especie)) +
+  geom_line() +
+  geom_point(size = 1.5) +
+  facet_wrap(~ tratamiento, scales = "free_y") +
+  scale_colour_viridis_d(end = 0.7) +
+  labs(x = "Distancia desde el nacimiento (km)", y = "Valor tratado", colour = "Especie")
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+El sitio 1 tiene solo truchas, en clase 3. El sitio 2 tiene truchas en clase 5, junto con otras dos especies. ¿En cuál de los dos será mayor el valor de Hellinger de la trucha?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: trucha-sitios
+data.frame(
+  clase     = peces[c("1", "2"), "Satr"],
+  total     = rowSums(peces[c("1", "2"), ]),
+  hellinger = round(tratamientos$Hellinger[c("1", "2"), "Satr"], 2)
+)
+```
+
+En el sitio 1 la trucha vale 1, el máximo posible: es **toda** la comunidad. En el sitio 2 hay más truchas, pero son una parte de la comunidad. Hellinger mide dominancia relativa, no cantidad. También se ve en la figura: río abajo el gobio alcanza clases altas, pero su valor de Hellinger es modesto porque comparte el sitio con más de veinte especies.
+
+::: {.callout-note collapse="true"}
+## Una advertencia sobre estos datos
+
+Las clases de 0 a 5 del Doubs ya son una transformación: quien las asignó comprimió las abundancias grandes. Por eso la raíz cambia poco aquí. Con conteos reales, que van de 1 a miles, el efecto es mucho mayor.
+:::
+
+## Ambiente: variables con unidades distintas
+
+La altitud va de 172 a 934 m y el amonio de 0 a 1.8 mg/L. Si calculamos distancias con esta tabla, la altitud y la distancia al nacimiento deciden casi todo **solo porque sus números son grandes**. El puntaje z pone las variables en la misma escala: resta la media y divide por la desviación estándar de cada **columna**.
+
+$$z = \frac{x - \bar{x}}{s}$$
+
+```{r}
+#| label: puntaje-z
+ambiente_z <- as.data.frame(scale(ambiente))
+
+data.frame(
+  media_antes   = round(colMeans(ambiente), 2),
+  desv_antes    = round(sapply(ambiente, sd), 2),
+  media_despues = round(colMeans(ambiente_z), 2),
+  desv_despues  = round(sapply(ambiente_z, sd), 2)
+)
+```
+
+Ahora cada variable tiene media 0 y desviación 1, y un valor de 2 significa "dos desviaciones por encima del promedio del río", sea oxígeno o altitud.
+
+## Logaritmo para las colas largas
+
+El puntaje z cambia la escala, pero **no la forma**. Si el fosfato tenía una cola larga, la sigue teniendo.
+
+```{r}
+#| label: fig-forma
+#| fig-cap: "Fosfato con tres tratamientos. El puntaje z no cambia la forma de la distribución; el logaritmo sí."
+#| fig-width: 9
+#| fig-height: 3.5
+formas <- data.frame(
+  valor = c(ambiente$pho, ambiente_z$pho, log(ambiente$pho)),
+  tratamiento = factor(rep(c("Original (mg/L)", "Puntaje z", "Logaritmo"), each = nrow(ambiente)),
+                       levels = c("Original (mg/L)", "Puntaje z", "Logaritmo"))
+)
+
+ggplot(formas, aes(x = valor, fill = tratamiento)) +
+  geom_histogram(bins = 9, colour = "white") +
+  facet_wrap(~ tratamiento, scales = "free_x") +
+  scale_fill_viridis_d(end = 0.8, guide = "none") +
+  labs(x = NULL, y = "Número de sitios")
+```
+
+Con el amonio hay un problema adicional, porque tiene ceros y toca sumar una constante. ¿Da igual cuál?
+
+```{r}
+#| label: constante
+asimetria <- function(x) mean((x - mean(x))^3) / mean((x - mean(x))^2)^1.5
+
+c(original          = asimetria(ambiente$amm),
+  log1p_en_mg       = asimetria(log1p(ambiente$amm)),          # mg/L
+  log1p_en_ug       = asimetria(log1p(ambiente$amm * 1000))    # microgramos/L
+) |> round(2)
+```
+
+El mismo amonio, expresado en mg/L o en µg/L, queda con formas opuestas después de `log1p()`. En mg/L casi todos los valores son mucho menores que 1, y el 1 que sumamos los aplasta. En µg/L el 1 es insignificante, y los ceros quedan muy lejos de los demás. **La constante es una decisión** y va en la bitácora.
+
+## ¿Qué uso y cuándo?
+
+| Tabla | Problema | Tratamiento | Se aplica por |
+|---|---|---|---|
+| Especies | Unas pocas especies muy abundantes | Raíz o `log1p` | Valor |
+| Especies | Sitios con totales muy distintos | Hellinger (`decostand`) | Fila |
+| Especies | Solo confío en si estaba o no | Presencia-ausencia | Valor |
+| Ambiente | Unidades distintas | Puntaje z (`scale`) | Columna |
+| Ambiente | Cola larga a la derecha | Logaritmo, y después z | Valor, columna |
+
+Legendre y Gallagher (2001) mostraron que la distancia Euclidiana sobre datos con Hellinger es adecuada para especies. Por eso esta transformación será la puerta de entrada a la PCA y a la RDA.
+
+Cuando los datos son porcentajes o lecturas de secuenciación, el total no significa nada biológico y solo hay información en las proporciones. Son datos **composicionales** y tienen sus propias transformaciones (Gloor et al. 2017).
+
+# Taller 1: tu propio tramo del río
+
+Este es el **primer taller calificado**. Se evalúan el uso de la técnica (40 %), la interpretación ecológica (40 %) y la reproducibilidad (20 %). Entrega el `.qmd` y el `.html`, con la bitácora (sección 7) y el anexo de uso de IA. Recoge lo visto en las sesiones 1 a 4.
+
+Cada estudiante trabaja con 15 de los 29 sitios con peces, elegidos a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 15)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]   # quita especies ausentes en tu tramo
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+
+dim(mis_peces)
+```
+
+**Pregunta 1 (predicción).** Mira los totales por sitio con `rowSums(mis_peces)`. Sin calcular nada más, ¿cuál sitio cambiará más de posición frente a los otros al pasar de clases originales a Hellinger? ¿Por qué?
+
+> Respuesta:
+
+**Pregunta 2 (exploración).** Describe tu tramo con lo aprendido en las sesiones 2 y 3: porcentaje de ceros, riqueza, y las dos variables ambientales más asimétricas. Verifica que tus dos tablas están alineadas.
+
+```{r}
+#| label: taller-exploracion
+identical(rownames(mis_peces), rownames(mi_ambiente))
+
+# Completa aquí:
+```
+
+> Respuesta:
+
+**Pregunta 3 (especies).** Calcula la distancia Euclidiana entre tus sitios con los datos originales y con Hellinger. ¿Cuál es el par más cercano en cada caso? Explica la diferencia con las abundancias de esos sitios.
+
+```{r}
+#| label: taller-especies
+d_original <- dist(mis_peces)
+
+# Pista: which(as.matrix(d) == min(d), arr.ind = TRUE) encuentra el mínimo.
+# Completa aquí:
+```
+
+> Respuesta:
+
+**Pregunta 4 (ambiente).** Trata las 11 variables de `mi_ambiente` para que queden comparables. Decide **para cada una** si necesita logaritmo antes del puntaje z. Recuerda que `slo` ya es un logaritmo y que `pH` también lo es. Presenta un gráfico de antes y después.
+
+```{r}
+#| label: taller-ambiente
+# Completa aquí:
+```
+
+> Justifica las decisiones que otra persona podría discutir:
+
+**Pregunta 5 (sensibilidad).** Quita del subconjunto el sitio con mayor abundancia total y vuelve a calcular el puntaje z de tus variables y la transformación de Hellinger de tus peces. ¿Cuál de los dos cambió en los sitios que quedaron y cuál no? Explica por qué.
+
+> Respuesta:
+
+**Pregunta 6 (terreno).** Para los datos de tu tesis, di qué diferencia quieres conservar y cuál quieres borrar, y qué tratamiento lo logra.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega leyó que Hellinger "es la mejor transformación para ecología" y la aplicó a la tabla ambiental. Concluyó: *"La altitud y la distancia al nacimiento son las variables más importantes del Doubs. La química del agua prácticamente no varía."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Gráfico del colega (no lo uses como modelo)."
+#| fig-width: 7
+#| fig-height: 4
+ambiente_colega <- decostand(ambiente, method = "hellinger")
+varianza_colega <- sapply(ambiente_colega, var)
+
+importancia <- data.frame(variable = names(varianza_colega),
+                          porcentaje = 100 * varianza_colega / sum(varianza_colega))
+
+ggplot(importancia, aes(x = porcentaje, y = reorder(variable, porcentaje))) +
+  geom_col(fill = "grey50") +
+  labs(x = "Porcentaje de la varianza", y = NULL)
+```
+
+**Pregunta 7.** ¿Qué significa el "total de la fila" cuando se suman metros, kilómetros, pH y mg/L? Expresa la altitud en kilómetros, repite el gráfico y compara. Explica por qué la conclusión del colega no se sostiene y corrige el análisis.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Sitios sin especies | Retirar el sitio 8 | | |
+| Transformación de las especies | | | |
+| Variables ambientales con logaritmo | | | |
+| Constante sumada, si hay ceros | | | |
+| Estandarización del ambiente | | | |
+
+# Cierre
+
+- Transformar es decidir qué diferencias importan. No transformar también es una decisión.
+- Las especies se estandarizan por filas, para comparar composición. El ambiente, por columnas, para comparar variables con unidades distintas.
+- El puntaje z cambia la escala, no la forma. El logaritmo cambia la forma, y con ceros su efecto depende de las unidades.
+- Hellinger borra la abundancia total. Es una virtud o un defecto según la pregunta.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu gráfico de antes y después y responder una pregunta como estas: ¿qué pasa con Hellinger si duplicas todas las abundancias de un solo sitio? ¿Y con el puntaje z si duplicas todos los valores de una variable? ¿Por qué no aplicaste logaritmo al pH?
+:::
+
+**Próxima sesión (5).** Media, varianza y pruebas por permutación: cómo saber si una diferencia puede ser solo azar.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Secciones 2.2.4 y 3.5.
+- Gloor, G. B., Macklaim, J. M., Pawlowsky-Glahn, V. y Egozcue, J. J. (2017). Microbiome datasets are compositional: and this is not optional. *Frontiers in Microbiology* 8: 2224. <https://doi.org/10.3389/fmicb.2017.02224>
+- Legendre, P. y Gallagher, E. D. (2001). Ecologically meaningful transformations for ordination of species data. *Oecologia* 129: 271–280. <https://doi.org/10.1007/s004420100716>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 1.5.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Sección 2.4.8.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

@@ -1,0 +1,441 @@
+---
+title: "¿Se puede dibujar cualquier distancia?"
+subtitle: "Sesión 16 · PCA centrado y análisis de coordenadas principales (PCoA) sobre especies"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Ya sabemos elegir una distancia entre comunidades. ¿Cómo la convertimos en un mapa de sitios, y qué se pierde al hacerlo?
+
+**Al terminar podrás:**
+
+1. Explicar por qué a las especies se les aplica un PCA centrado, y no normado, después de transformar con Hellinger.
+2. Calcular un PCoA con cualquier distancia y reconocer qué significan los valores propios negativos.
+3. Decidir entre PCA sobre Hellinger y PCoA sobre Bray-Curtis, y defender la decisión por escrito.
+
+**Lecturas.** Principal: Jupke y Schäfer (2020), *Ecology and Evolution* 10: 2417–2435. Apoyo: L&L (2012) 9.3; NEwR (2018) 5.3.3 y 5.5; Thioulouse et al. (2018) 6.3 a 6.5.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con tres sitios, 25 min · PCA y PCoA del Doubs, 50 min · Taller con tu subconjunto, 30 min · Cierre, 5 min.
+:::
+
+::: {.callout-note appearance="simple"}
+## Entrega: Taller 4
+
+Este tutorial es el Taller 4. Entrega el `.qmd` ejecutado con las preguntas y la bitácora completas. Se califica el uso de la técnica (40 %), la interpretación ecológica (40 %) y la reproducibilidad (20 %).
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(vegan)     # decostand, vegdist, wascores
+library(ggplot2)
+library(ggrepel)   # etiquetas que no se enciman
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Una matriz de distancias entre 29 sitios tiene 406 números. Nadie puede leerlos. Lo que queremos es un **mapa** en el que los sitios con comunidades parecidas queden cerca.
+
+Hay dos caminos:
+
+| Camino | Qué entra | Qué distancia conserva |
+|---|---|---|
+| PCA centrado | La tabla de especies, transformada | Euclidiana sobre los datos transformados (por ejemplo, Hellinger) |
+| PCoA | Una matriz de distancias | La que tú elijas: Bray-Curtis, Jaccard, Gower… |
+
+El segundo parece mejor porque deja elegir. Pero esa libertad tiene un costo: **no todas las distancias se pueden dibujar**.
+
+# Intuición con tres sitios
+
+```{r}
+#| label: juguete
+juguete <- data.frame(
+  sp1 = c(1, 0, 1),
+  sp2 = c(0, 1, 1),
+  row.names = c("A", "B", "C")
+)
+juguete
+```
+
+A y B no comparten ninguna especie. C tiene las dos.
+
+```{r}
+#| label: juguete-bray
+d_juguete <- vegdist(juguete, method = "bray")
+round(d_juguete, 2)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Toma papel y regla. Pon A y B a 10 cm (distancia 1). Ahora intenta poner C a 3.3 cm de A **y** a 3.3 cm de B. ¿Qué pasa?
+
+> Lo que encontré:
+:::
+
+No se puede. Para ir de A a B pasando por C se recorren 0.33 + 0.33 = 0.67, menos que el camino directo, que mide 1. Ningún triángulo de papel permite eso. Bray-Curtis mide bien lo que queremos medir, pero no se comporta como una distancia en línea recta: decimos que **no es Euclidiana**.
+
+El PCoA convierte distancias en coordenadas mediante valores propios. Cuando las distancias no caben en un espacio real, avisa con **valores propios negativos**:
+
+```{r}
+#| label: juguete-pcoa
+round(cmdscale(d_juguete, k = 1, eig = TRUE)$eig, 3)         # Bray-Curtis
+round(cmdscale(sqrt(d_juguete), k = 1, eig = TRUE)$eig, 3)   # su raíz cuadrada
+```
+
+Con la raíz cuadrada, los tres lados son 1, 0.58 y 0.58. Ahora 0.58 + 0.58 supera a 1, el triángulo se cierra y el valor negativo desaparece. La raíz cuadrada de Bray-Curtis es Euclidiana siempre, no solo en este ejemplo (NEwR, 5.5.1).
+
+# Los peces del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+# El sitio 8 no tiene peces: se retira de ambas tablas, como en la sesión 10.
+peces <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+dim(peces)
+```
+
+## PCA centrado sobre Hellinger
+
+En la sesión 14 estandarizamos las variables porque tenían unidades distintas. Las especies están todas en la misma escala. Si las estandarizáramos, una especie que aparece en siete sitios pesaría lo mismo que la que domina el río. Por eso aquí solo se **centra** (se resta la media).
+
+Lo que sí hace falta es transformar antes. Con Hellinger, la distancia Euclidiana que conserva el PCA ignora los dobles ceros (sesión 10).
+
+```{r}
+#| label: pca-hellinger
+peces_hel <- decostand(peces, method = "hellinger")
+pca <- prcomp(peces_hel, center = TRUE, scale. = FALSE)
+
+pct_pca <- 100 * pca$sdev^2 / sum(pca$sdev^2)
+round(pct_pca, 1)[1:4]
+sum(pca$sdev^2)   # varianza total: la diversidad beta de la sesión 9
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+En la sesión 14, con la química del agua, los sitios 23 a 25 se separaban del resto. ¿Esperas lo mismo con los peces? ¿Y qué especies crees que quedarán del lado de la cabecera?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-pca
+#| fig-cap: "PCA centrado de los peces del Doubs, con transformación de Hellinger. Se muestran las especies con mayor peso en el plano."
+#| fig-width: 9
+#| fig-height: 6
+sit_pca <- data.frame(pca$x[, 1:2], km = ambiente$das)
+esp_pca <- data.frame(pca$rotation[, 1:2])
+largo <- sqrt(rowSums(esp_pca^2))
+esp_pca <- esp_pca[order(largo, decreasing = TRUE)[1:10], ]   # las 10 de mayor peso
+
+ggplot(sit_pca, aes(PC1, PC2)) +
+  geom_hline(yintercept = 0, linetype = 3) +
+  geom_vline(xintercept = 0, linetype = 3) +
+  geom_segment(data = esp_pca, aes(x = 0, y = 0, xend = PC1, yend = PC2),
+               arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+  geom_text_repel(data = esp_pca, aes(label = rownames(esp_pca)),
+                  colour = "firebrick", fontface = "italic", size = 3.3) +
+  geom_point(aes(colour = km), size = 2.5) +
+  geom_text_repel(aes(label = rownames(sit_pca)), size = 3, max.overlaps = Inf,
+                  segment.colour = "grey70") +
+  scale_colour_viridis_c(name = "km desde\nla fuente") +
+  coord_equal() +
+  labs(x = sprintf("Eje 1 (%.1f %%)", pct_pca[1]), y = sprintf("Eje 2 (%.1f %%)", pct_pca[2]))
+```
+
+El primer eje sigue el río, de la trucha (`Satr`) y el vairón (`Phph`) a las especies de aguas bajas. El segundo separa los sitios 23 a 25. La flecha que apunta hacia ellos es la del alburno (`Alal`), uno de los pocos peces que quedan en ese tramo.
+
+## PCoA sobre Bray-Curtis
+
+`cmdscale()` viene con R. Le pedimos dos ejes y todos los valores propios.
+
+```{r}
+#| label: pcoa
+d_bray <- vegdist(peces, method = "bray")
+pcoa <- cmdscale(d_bray, k = 2, eig = TRUE)
+
+round(pcoa$eig, 3)
+sum(pcoa$eig < -1e-8)   # cuántos son negativos
+```
+
+Hay 11 valores propios negativos. ¿Es grave? Lo que importa es su tamaño comparado con los ejes que vamos a dibujar.
+
+```{r}
+#| label: fig-eigen
+#| fig-cap: "Valores propios del PCoA. A la izquierda, Bray-Curtis; a la derecha, su raíz cuadrada."
+#| fig-width: 9
+#| fig-height: 3.8
+pcoa_raiz <- cmdscale(sqrt(d_bray), k = 2, eig = TRUE)
+
+valores <- rbind(
+  data.frame(distancia = "Bray-Curtis",      eje = seq_along(pcoa$eig),      valor = pcoa$eig),
+  data.frame(distancia = "Raíz de Bray-Curtis", eje = seq_along(pcoa_raiz$eig), valor = pcoa_raiz$eig)
+)
+ggplot(valores, aes(eje, valor, fill = valor < -1e-8)) +
+  geom_col() +
+  facet_wrap(~distancia) +
+  scale_fill_viridis_d(begin = 0.3, end = 0.85, name = "Negativo", labels = c("No", "Sí")) +
+  labs(x = "Eje", y = "Valor propio")
+```
+
+El negativo más grande (−0.069) es unas 16 veces menor que el segundo eje (1.098). El plano es confiable. Si un valor negativo tuviera un tamaño parecido al de los ejes dibujados, habría que corregir.
+
+::: {.callout-warning}
+## Qué hacer con los valores negativos
+
+1. **Nada**, si son pequeños frente a los ejes que interpretas. Dilo en el texto.
+2. **Raíz cuadrada** de la distancia. Es sencilla y funciona con Bray-Curtis, Jaccard y Sørensen, pero reduce los porcentajes de los primeros ejes.
+3. **Sumar una constante** (correcciones de Lingoes o de Cailliez; esta última con `add = TRUE` en `cmdscale()`).
+
+Ojo con los porcentajes: con valores negativos, hay que decir con qué total se dividió.
+:::
+
+```{r}
+#| label: porcentajes
+e <- pcoa$eig
+rbind(
+  "Bray, sobre la suma total"      = 100 * e[1:2] / sum(e),
+  "Bray, sobre los positivos"      = 100 * e[1:2] / sum(e[e > 0]),
+  "Raíz de Bray (sin negativos)"   = 100 * pcoa_raiz$eig[1:2] / sum(pcoa_raiz$eig)
+) |> round(1)
+```
+
+El mismo dato da un primer eje de 54.6 %, 52.4 % o 35.5 %. Ninguno es falso, pero no son comparables entre sí.
+
+## Especies en un PCoA
+
+El PCoA solo recibe distancias: no sabe qué especies hay. Se agregan después, ubicando cada una en el promedio de los sitios donde vive, ponderado por su abundancia.
+
+```{r}
+#| label: fig-pcoa
+#| fig-cap: "PCoA de los peces del Doubs con Bray-Curtis. Especies agregadas por promedio ponderado."
+#| fig-width: 9
+#| fig-height: 6.5
+sit_pcoa <- data.frame(Eje1 = pcoa$points[, 1], Eje2 = pcoa$points[, 2], km = ambiente$das)
+esp_pcoa <- data.frame(wascores(pcoa$points, peces))
+names(esp_pcoa) <- c("Eje1", "Eje2")
+pct_pcoa <- 100 * e[1:2] / sum(e)
+
+ggplot(sit_pcoa, aes(Eje1, Eje2)) +
+  geom_hline(yintercept = 0, linetype = 3) +
+  geom_vline(xintercept = 0, linetype = 3) +
+  geom_text_repel(data = esp_pcoa, aes(label = rownames(esp_pcoa)), colour = "firebrick",
+                  fontface = "italic", size = 3, max.overlaps = Inf, segment.colour = "grey80") +
+  geom_point(aes(colour = km), size = 2.5) +
+  geom_text_repel(aes(label = rownames(sit_pcoa)), size = 3, max.overlaps = Inf,
+                  segment.colour = "grey70") +
+  scale_colour_viridis_c(name = "km desde\nla fuente") +
+  coord_equal() +
+  labs(x = sprintf("Eje 1 (%.1f %% de la suma total)", pct_pcoa[1]),
+       y = sprintf("Eje 2 (%.1f %%)", pct_pcoa[2]))
+```
+
+La historia es la misma que la del PCA: el río en el primer eje, el tramo contaminado en el segundo. Que dos métodos con distancias distintas coincidan hace más creíble el patrón.
+
+## El PCA es un caso particular del PCoA
+
+¿Y si le damos al PCoA la distancia de Hellinger?
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+El PCoA sobre la distancia de Hellinger, ¿se parecerá al PCA sobre los datos transformados, será idéntico o será muy distinto?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: equivalencia
+pcoa_hel <- cmdscale(dist(peces_hel), k = 2)
+max(abs(abs(pcoa_hel) - abs(pca$x[, 1:2])))   # diferencia máxima, sin contar el signo
+```
+
+Son idénticos (la diferencia es error de redondeo). Por eso, si la distancia que quieres es Hellinger, el PCA es preferible: da el mismo mapa y además las flechas de las especies.
+
+::: {.callout-caution}
+## Los signos son arbitrarios
+
+Si en tu computador el gráfico sale reflejado como en un espejo, no hay ningún error. Lo que se interpreta es qué sitios quedan cerca, no si están a la izquierda o a la derecha.
+:::
+
+# Taller: tu propio tramo del río
+
+Cada estudiante trabaja con 20 de los 29 sitios con peces. Es el mismo tramo de las sesiones 14 y 15.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 20)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]   # quita especies ausentes en tu tramo
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+dim(mis_peces)
+```
+
+**Pregunta 1 (predicción).** Vuelve a tu PCA ambiental de la sesión 14. Escribe qué dos sitios de tu tramo esperas ver más lejos entre sí en el mapa de peces, y por qué.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Haz el PCA centrado sobre Hellinger y el PCoA sobre Bray-Curtis de `mis_peces`. Dibuja los dos mapas con la misma escala en ambos ejes (`coord_equal()`).
+
+```{r}
+#| label: taller-calculo
+mi_pca  <- prcomp(decostand(mis_peces, method = "hellinger"))
+mi_pcoa <- cmdscale(vegdist(mis_peces, method = "bray"), k = 2, eig = TRUE)
+
+# Completa: porcentajes, valores negativos y los dos gráficos.
+```
+
+**Pregunta 3 (comparación).** Busca un sitio cuyo vecino más cercano **no** sea el mismo en los dos mapas. Explica la diferencia con las abundancias reales de esos sitios y con lo que mide cada distancia (tabla de la sección 4.2 de la sesión 10).
+
+```{r}
+#| label: taller-vecinos
+vecino <- function(xy) {
+  m <- as.matrix(dist(xy)); diag(m) <- Inf
+  colnames(m)[apply(m, 1, which.min)]
+}
+data.frame(sitio = rownames(mis_peces),
+           PCA  = vecino(mi_pca$x[, 1:2]),
+           PCoA = vecino(mi_pcoa$points))
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Repite el PCoA con Jaccard sobre presencia-ausencia (`vegdist(mis_peces, "jaccard", binary = TRUE)`). ¿Qué par de sitios se mueve más? ¿Qué dice eso sobre si tu gradiente es de **qué** especies hay o de **cuántos** individuos?
+
+```{r}
+#| label: taller-sensibilidad
+# Calcula y dibuja aquí.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Para los datos de tu tesis, ¿usarías PCA sobre Hellinger o PCoA? ¿Con qué distancia? Si tus datos no son de especies, di qué método de las sesiones 14 a 16 les corresponde y por qué.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega comparó dos PCA y escribió: *"El PCA sobre las abundancias originales explica 65.6 % en el primer eje; el de Hellinger, solo 51.3 %. Me quedo con el primero porque conserva más información. En él se ve, además, que la cabecera (sitio 1) tiene una comunidad más parecida a la del tramo contaminado (sitio 23) que a la de su vecino, el sitio 2."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "PCA del colega (no lo uses como modelo)."
+#| fig-width: 8
+#| fig-height: 5
+pca_colega <- prcomp(peces)
+round(100 * pca_colega$sdev^2 / sum(pca_colega$sdev^2), 1)[1:2]
+
+mapa_colega <- data.frame(pca_colega$x[, 1:2])
+ggplot(mapa_colega, aes(PC1, PC2)) +
+  geom_point(size = 2, colour = "grey30") +
+  geom_text_repel(aes(label = rownames(mapa_colega)), size = 3.3, max.overlaps = Inf) +
+  coord_equal() +
+  labs(x = "Eje 1", y = "Eje 2")
+
+round(as.matrix(dist(mapa_colega))["1", c("2", "23")], 1)
+```
+
+**Pregunta 6.** Explica en dos o tres frases por qué un porcentaje mayor no hace mejor al primer PCA. Para demostrarlo, averigua qué está midiendo en realidad su primer eje: calcula su correlación con la abundancia total de cada sitio (`rowSums(peces)`) y haz lo mismo con el PCA de Hellinger. Después corrige la conclusión sobre los sitios 1, 2 y 23.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Sitios sin especies | Retirar el sitio 8 | | |
+| Transformación previa | | | |
+| Centrar o normar las especies | | | |
+| Método y distancia | | | |
+| Valores propios negativos | | | |
+| Total usado para los porcentajes | | | |
+
+# Cierre
+
+- A las especies se les aplica un PCA **centrado**, después de una transformación como Hellinger.
+- El PCoA dibuja cualquier distancia. Si no es Euclidiana, aparecen valores propios negativos, y se decide qué hacer según su tamaño.
+- El PCA es un PCoA sobre la distancia Euclidiana. Con Hellinger, los dos dan el mismo mapa.
+- Los porcentajes no se comparan entre análisis con datos, distancias o correcciones diferentes.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tus dos mapas y responder una pregunta como estas: ¿qué cambiaría en tu PCA si normaras las especies? ¿Por qué con la raíz cuadrada baja el porcentaje del primer eje y no por eso el análisis es peor? ¿Qué harías si tu tercer valor propio más grande, en valor absoluto, fuera negativo?
+:::
+
+**Próxima sesión (17).** NMDS y evaluación del estrés: qué pasa si renunciamos a conservar las distancias y nos quedamos solo con su orden.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Secciones 5.3.3 y 5.5.
+- Jupke, J. F. y Schäfer, R. B. (2020). Should ecologists prefer model- over distance-based multivariate methods? *Ecology and Evolution* 10: 2417–2435. <https://doi.org/10.1002/ece3.6059>
+- Legendre, P. y Gallagher, E. D. (2001). Ecologically meaningful transformations for ordination of species data. *Oecologia* 129: 271–280.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 9.3.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Secciones 6.3 a 6.5. <https://doi.org/10.1007/978-1-4939-8850-1>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

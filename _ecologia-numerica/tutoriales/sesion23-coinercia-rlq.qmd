@@ -1,0 +1,475 @@
+---
+title: "¿Dos tablas cuentan la misma historia? ¿Y qué papel tienen los rasgos?"
+subtitle: "Sesión 23 · Co-inercia, Procrustes, RLQ y cuarta esquina"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿Cómo comparar dos tablas cuando ninguna es "la causa" de la otra? Y si conocemos los rasgos de las especies, ¿podemos decir **por qué** viven donde viven?
+
+**Al terminar podrás:**
+
+1. Distinguir un análisis asimétrico (RDA, CCA) de uno simétrico (co-inercia, Procrustes).
+2. Medir y probar la concordancia entre dos tablas con el coeficiente RV y con Procrustes.
+3. Relacionar rasgos y ambiente con RLQ y cuarta esquina en `ade4`.
+4. Explicar por qué hay que permutar sitios **y** especies.
+
+**Lecturas.** Principal: Dray et al. (2014), *Ecology* 95: 14–21. Apoyo: L&L (2012) 10.6 y 11.5; NEwR (2018) 6.9 y 6.11; TEA (2018) 8.3 y cap. 11; Brown et al. (2014), *Methods in Ecology and Evolution* 5: 344–352.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Dos juguetes, 25 min · Co-inercia y Procrustes en el Doubs, 30 min · Rasgos de plantas alpinas, 25 min · Taller, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta algún paquete, instálalo una sola vez desde la consola con `install.packages(c("vegan", "ade4", "ggplot2", "ggrepel", "patchwork"))`.
+
+```{r}
+#| label: paquetes
+library(vegan)       # ordenación, permutaciones y casi todo el curso
+library(ade4)        # co-inercia, RLQ y cuarta esquina
+library(ggplot2)     # gráficos
+library(ggrepel)     # rótulos que no se tapan
+library(patchwork)   # unir gráficos en una figura
+
+theme_set(theme_bw())   # el mismo aspecto para todos los gráficos
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la RDA y la CCA hay una dirección: el ambiente explica a las especies. Pero a veces esa dirección no tiene sentido. Aves y árboles de los mismos bosques, hongos y bacterias del mismo suelo, o una comunidad medida con dos métodos: ninguna tabla es la respuesta de la otra. Lo que queremos saber es **si las dos ordenan los sitios de forma parecida**. Esos son los análisis **simétricos**.
+
+La segunda parte de la sesión da un paso más. Hasta hoy, "la trucha vive arriba" era el final de la historia. Si medimos **rasgos** (tamaño, forma de la hoja, contenido de nitrógeno), podemos preguntar qué tienen en común las especies que comparten un ambiente. Esa respuesta sirve para otros sitios con otras especies.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+En una montaña, unos sitios quedan libres de nieve en mayo y otros en julio. Donde la nieve tarda, la temporada para crecer es corta. ¿Qué hojas esperas allí: delgadas y ricas en nitrógeno, o gruesas y duraderas? ¿Por qué?
+
+> Respuesta:
+:::
+
+# Intuición con dos juguetes
+
+## Juguete 1: girar hasta que coincidan
+
+Dos personas dibujaron el mapa de los mismos cinco sitios. Una usó otra orientación y otra escala. Procrustes **gira, desplaza y cambia el tamaño** de un mapa hasta que se parezca lo más posible al otro, y mide lo que sobra.
+
+```{r}
+#| label: fig-juguete-procrustes
+#| fig-cap: "Izquierda: dos mapas de los mismos sitios. Derecha: después del ajuste de Procrustes; las líneas son lo que no coincide."
+#| fig-width: 9
+#| fig-height: 4
+mapa1 <- cbind(x = c(0, 4, 4, 1, 2), y = c(0, 0, 3, 4, 2))
+giro <- 2 * pi / 3
+rotacion <- matrix(c(cos(giro), sin(giro), -sin(giro), cos(giro)), 2)
+mapa2 <- 0.5 * mapa1 %*% rotacion
+mapa2[5, ] <- mapa2[5, ] + c(0.7, 0.3)   # el sitio 5 sí quedó en otro lugar
+
+ajuste <- procrustes(mapa1, mapa2, symmetric = TRUE)
+
+dos_mapas <- function(a, b, titulo) {
+  t <- data.frame(rbind(a, b), mapa = rep(c("Mapa 1", "Mapa 2"), each = 5), sitio = rep(1:5, 2))
+  names(t)[1:2] <- c("x", "y")
+  ggplot(t, aes(x, y)) +
+    geom_line(aes(group = sitio), colour = "grey60") +
+    geom_point(aes(colour = mapa), size = 3) +
+    geom_text_repel(aes(label = sitio, colour = mapa), show.legend = FALSE) +
+    scale_colour_viridis_d(end = 0.7) +
+    coord_equal() + labs(x = NULL, y = NULL, colour = NULL, title = titulo)
+}
+dos_mapas(mapa1, mapa2, "Antes") +
+  dos_mapas(ajuste$X, ajuste$Yrot, "Después de Procrustes") +
+  plot_layout(guides = "collect")
+```
+
+```{r}
+#| label: juguete-residuos
+round(residuals(ajuste), 2)   # lo que no coincide en cada sitio
+```
+
+El sitio 5 es el que menos coincide, justo el que movimos. Los otros cuatro también tienen algo de residuo, porque el ajuste reparte el error entre todos.
+
+## Juguete 2: la cuarta esquina
+
+Tenemos tres tablas: sitios × ambiente (**R**), sitios × especies (**L**) y especies × rasgos (**Q**). Falta la cuarta: **ambiente × rasgos**. Se llega a ella pasando por las especies.
+
+|  | Especies | Ambiente |
+|---|:---:|:---:|
+| **Sitios** | L (abundancias) | R (medido en el sitio) |
+| **Rasgos** | Q (medido en la especie) | **¿?** la cuarta esquina |
+
+```{r}
+#| label: juguete-esquina
+L <- rbind(seco = c(8, 2, 0), medio = c(3, 5, 2), humedo = c(0, 2, 8))
+colnames(L) <- c("cactus", "arbusto", "helecho")
+humedad <- c(seco = 10, medio = 30, humedo = 50)
+hoja    <- c(cactus = 1, arbusto = 5, helecho = 12)   # área foliar
+
+# Cada individuo aporta un par: la humedad de su sitio y la hoja de su especie
+individuos <- as.data.frame(as.table(L))
+individuos <- individuos[rep(seq_len(nrow(individuos)), individuos$Freq), 1:2]
+nrow(individuos)
+cor(humedad[as.character(individuos$Var1)], hoja[as.character(individuos$Var2)])
+```
+
+La correlación de la cuarta esquina es esa: 30 individuos, cada uno con la humedad de **su sitio** y la hoja de **su especie**.
+
+::: {.callout-warning}
+## ¿Cuántos datos hay de verdad?
+
+Hay 30 individuos, pero solo 3 sitios y 3 especies. Los individuos del mismo sitio comparten la humedad y los de la misma especie comparten la hoja: **no son 30 datos independientes**. De ahí viene la mayoría de los errores con rasgos, incluido el del "análisis con errores" de más adelante.
+:::
+
+# Dos tablas del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]      # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]   # mismos sitios, mismo orden
+```
+
+## Co-inercia
+
+La co-inercia ordena cada tabla por separado (aquí, PCA normada del ambiente y PCA de los peces con Hellinger) y busca los ejes de una y otra que **varían juntos lo más posible**, es decir, con la mayor covarianza. A diferencia de la RDA, admite más variables que sitios.
+
+```{r}
+#| label: coinercia
+pca_amb   <- dudi.pca(ambiente[, -1], scannf = FALSE, nf = 2)   # sin das
+pca_peces <- dudi.pca(decostand(peces, "hellinger"), scale = FALSE, scannf = FALSE, nf = 2)
+
+co <- coinertia(pca_amb, pca_peces, scannf = FALSE, nf = 2)
+round(100 * co$eig[1:3] / sum(co$eig), 1)   # % de la co-inercia por eje
+co$RV
+set.seed(23)
+randtest(co, nrepet = 999)
+```
+
+El **coeficiente RV** va de 0 (las tablas no comparten nada) a 1 (ordenan los sitios igual). Aquí es 0.64, y al barajar los sitios el promedio es cercano a 0.10. Fíjate en que por azar **no da cero**: un RV sin su prueba no dice mucho.
+
+```{r}
+#| label: fig-coinercia
+#| fig-cap: "Co-inercia del Doubs. Cada flecha va de la posición del sitio según el ambiente a su posición según los peces: flecha corta, las dos tablas coinciden."
+#| fig-width: 8.5
+#| fig-height: 5.5
+# mX y mY: puntajes normalizados de cada sitio según cada tabla
+sitios <- data.frame(x = co$mX[, 1], y = co$mX[, 2],
+                     xf = co$mY[, 1], yf = co$mY[, 2], sitio = rownames(peces))
+sitios$orden <- as.numeric(sitios$sitio)
+
+ggplot(sitios, aes(x, y, colour = orden)) +
+  geom_hline(yintercept = 0, colour = "grey80") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_segment(aes(xend = xf, yend = yf), arrow = arrow(length = unit(0.2, "cm"))) +
+  geom_point(size = 2) +
+  geom_text_repel(aes(label = sitio), size = 3) +
+  scale_colour_viridis_c(end = 0.85) +
+  labs(x = "Eje de co-inercia 1", y = "Eje de co-inercia 2", colour = "Sitio")
+```
+
+## Procrustes
+
+Procrustes hace una pregunta parecida, pero con dos **ordenaciones ya hechas**. Por eso sirve también para comparar dos métodos sobre los mismos datos.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿En qué sitios crees que el ambiente y los peces coincidirán menos: en la cabecera, en el tramo contaminado o en la desembocadura?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: fig-procrustes
+#| fig-cap: "Residuos de Procrustes por sitio. Las líneas son el promedio y el tercer cuartil."
+#| fig-width: 8.5
+#| fig-height: 3.6
+set.seed(23)
+prueba <- protest(pca_amb$li, pca_peces$li, permutations = 999)
+c(correlacion = prueba$t0, m2 = prueba$ss, p = prueba$signif)
+
+residuos <- data.frame(sitio = factor(rownames(peces), levels = rownames(peces)),
+                       residuo = residuals(prueba))
+ggplot(residuos, aes(sitio, residuo, fill = as.numeric(as.character(sitio)))) +
+  geom_col() +
+  geom_hline(yintercept = c(mean(residuos$residuo), quantile(residuos$residuo, 0.75)),
+             linetype = c("solid", "dashed")) +
+  scale_fill_viridis_c(end = 0.85, guide = "none") +
+  labs(x = "Sitio", y = "Residuo")
+```
+
+El sitio 25, en pleno tramo contaminado, es el que menos coincide. Los residuos altos señalan sitios donde los peces no son los que el ambiente haría esperar. Son una **lista de visitas de campo**: ¿hay una represa, una pesca intensa, un afluente, un error en los datos?
+
+| | Dirección | Entrada | Úsalo cuando |
+|---|---|---|---|
+| RDA, CCA | Una tabla explica a la otra | Dos tablas | Hay una hipótesis de causa |
+| Co-inercia | Simétrico | Dos tablas | Quieres saber qué variables de cada tabla van juntas; hay muchas variables |
+| Procrustes | Simétrico | Dos ordenaciones | Quieres comparar configuraciones o métodos |
+
+# Rasgos de plantas alpinas
+
+`aravo` reúne 82 especies de plantas en 75 sitios de los Alpes franceses (Choler 2005), con 6 variables ambientales y 8 rasgos. `Snow` es el día del año en que se derrite la nieve: un valor alto significa una temporada de crecimiento corta. Entre los rasgos están la altura (`Height`), el área foliar específica (`SLA`: hojas delgadas y "baratas" tienen valores altos), el nitrógeno foliar (`N_mass`) y el peso de la semilla (`Seed`).
+
+```{r}
+#| label: aravo
+data(aravo)
+sapply(aravo[c("env", "spe", "traits")], dim)
+names(aravo$env)
+names(aravo$traits)
+```
+
+## RLQ
+
+RLQ es una co-inercia de tres tablas: busca la combinación de variables ambientales y la combinación de rasgos que más covarían, **a través de las abundancias**. Primero se analiza cada tabla. La del centro (L) va con un análisis de correspondencias, y sus pesos se pasan a las otras dos.
+
+```{r}
+#| label: rlq
+coa_L <- dudi.coa(aravo$spe, scannf = FALSE, nf = 2)
+# Hill-Smith, porque el ambiente mezcla números y categorías (sesión 14)
+hs_R  <- dudi.hillsmith(aravo$env, row.w = coa_L$lw, scannf = FALSE, nf = 2)
+pca_Q <- dudi.pca(aravo$traits, row.w = coa_L$cw, scannf = FALSE, nf = 2)
+
+analisis_rlq <- rlq(hs_R, coa_L, pca_Q, scannf = FALSE, nf = 2)
+round(100 * analisis_rlq$eig[1:3] / sum(analisis_rlq$eig), 1)
+set.seed(23)
+randtest(analisis_rlq, nrepet = 999)
+```
+
+Hay dos pruebas y se necesitan las dos. El **modelo 2** baraja sitios: ¿la composición depende del ambiente? El **modelo 4** baraja especies: ¿la composición depende de los rasgos? El valor p que se reporta es **el mayor de los dos**. Aquí ambos son 0.001.
+
+```{r}
+#| label: fig-rlq
+#| fig-cap: "RLQ de aravo. Izquierda, variables ambientales; derecha, rasgos. Lo que apunta en la misma dirección en los dos gráficos va junto."
+#| fig-width: 10
+#| fig-height: 5
+flechas_gg <- function(m, titulo) {
+  t <- data.frame(x = m[, 1], y = m[, 2], nombre = rownames(m))
+  ggplot(t, aes(x, y)) +
+    geom_hline(yintercept = 0, colour = "grey80") +
+    geom_vline(xintercept = 0, colour = "grey80") +
+    geom_segment(aes(x = 0, y = 0, xend = x, yend = y),
+                 arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+    geom_text_repel(aes(label = nombre)) +
+    labs(x = "Eje RLQ 1", y = "Eje RLQ 2", title = titulo)
+}
+flechas_gg(analisis_rlq$l1, "Ambiente (R)") + flechas_gg(analisis_rlq$c1, "Rasgos (Q)")
+```
+
+El primer eje concentra el 87 %. En un extremo están la nieve tardía (`Snow`) y las concavidades (`Form.5`), junto con `SLA` y `N_mass` altos. En el otro, laderas y suelos removidos (`PhysD`), con plantas más altas (`Height`) y hojas más erguidas (`Angle`) y gruesas (`Thick`). Donde la temporada es corta dominan las hojas "baratas" que se construyen y rinden rápido. Compáralo con tu primera predicción.
+
+## Cuarta esquina
+
+RLQ da el panorama; la cuarta esquina prueba **cada pareja** rasgo-ambiente. `modeltype = 6` combina los modelos 2 y 4. Como son muchas pruebas a la vez, corregimos los valores p con el método FDR.
+
+```{r}
+#| label: cuarta-esquina
+set.seed(23)
+esquina <- fourthcorner(aravo$env, aravo$spe, aravo$traits,
+                        modeltype = 6, nrepet = 999,
+                        p.adjust.method.G = "none", p.adjust.method.D = "none")
+
+# tabD2 guarda la correlación de cada variable (o categoría) con cada rasgo
+parejas <- do.call(rbind, strsplit(esquina$tabD2$names, " / "))
+tabla <- data.frame(ambiente = parejas[, 1], rasgo = parejas[, 2],
+                    r = esquina$tabD2$obs, p = esquina$tabD2$pvalue)
+tabla$p_fdr <- p.adjust(tabla$p, method = "fdr")
+c(parejas = nrow(tabla), sin_corregir = sum(tabla$p < 0.05), con_FDR = sum(tabla$p_fdr < 0.05))
+```
+
+```{r}
+#| label: fig-esquina
+#| fig-cap: "Correlaciones de cuarta esquina entre ambiente y rasgos. El asterisco marca las significativas tras la corrección FDR."
+#| fig-width: 8.5
+#| fig-height: 5
+tabla$ambiente <- factor(tabla$ambiente, levels = rev(unique(tabla$ambiente)))
+tabla$rasgo <- factor(tabla$rasgo, levels = unique(tabla$rasgo))
+ggplot(tabla, aes(rasgo, ambiente, fill = r)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = paste0(sprintf("%.2f", r), ifelse(p_fdr < 0.05, "*", "")),
+                colour = r > 0.1), size = 3, show.legend = FALSE) +
+  scale_fill_viridis_c() +
+  scale_colour_manual(values = c("white", "black")) +
+  labs(x = "Rasgo", y = "Variable ambiental", fill = "r")
+```
+
+Las dos correlaciones más altas son `Snow` con `SLA` (0.48) y con `N_mass` (0.43). Parecen modestas, y lo son: la cuarta esquina pasa por miles de combinaciones de sitio y especie y rara vez da valores altos.
+
+::: {.callout-caution}
+## Asociación con un rasgo no es adaptación
+
+Que `SLA` aumente con la nieve puede deberse a otro rasgo ligado a `SLA` que no medimos, o a que las especies de una misma familia comparten rasgos y hábitat por historia evolutiva. Brown et al. (2014) proponen modelos predictivos que permiten poner a prueba estas relaciones.
+:::
+
+# Taller: tus sitios y tus rasgos
+
+Tu número de documento elige 20 sitios del Doubs, 50 sitios de `aravo` y 5 de los 8 rasgos.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- as.character(sort(as.integer(sample(rownames(peces), 20))))
+mis_peces <- peces[mis_sitios, ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]
+mi_ambiente <- ambiente[mis_sitios, ]
+
+mis_alpinos <- sort(sample(nrow(aravo$spe), 50))
+mis_rasgos  <- sort(sample(names(aravo$traits), 5))
+mi_L <- aravo$spe[mis_alpinos, ]
+mi_L <- mi_L[, colSums(mi_L) > 0]                       # solo especies presentes
+mi_R <- aravo$env[mis_alpinos, c("Aspect", "Slope", "PhysD", "Snow")]
+mi_Q <- aravo$traits[colnames(mi_L), mis_rasgos]        # mismas especies, mismo orden
+
+mis_sitios
+mis_rasgos
+dim(mi_L)
+```
+
+**Pregunta 1 (Doubs).** Haz la co-inercia y el Procrustes con tus 20 sitios. ¿Cuál es el sitio con mayor residuo? Míralo en las tablas originales y propón una explicación que se pueda verificar en campo.
+
+```{r}
+#| label: taller-coinercia
+# mi_co <- coinertia(dudi.pca(...), dudi.pca(...), scannf = FALSE, nf = 2)
+```
+
+> Respuesta:
+
+**Pregunta 2 (simetría).** Compara tu RV con el R² ajustado de una RDA de tus peces con las mismas variables. ¿Por qué no tienen que coincidir? ¿Cuál reportarías si la pregunta fuera de manejo del río?
+
+> Respuesta:
+
+**Pregunta 3 (predicción).** Mira tus cinco rasgos. Antes de calcular, escribe con qué variable ambiental se asociará cada uno, con qué signo y por qué mecanismo.
+
+> Respuesta:
+
+**Pregunta 4 (cuarta esquina).** Haz la cuarta esquina con `mi_R`, `mi_L` y `mi_Q`, corrige los valores p y compara con tus predicciones. ¿En cuáles acertaste? Explica **una** en la que te equivocaste.
+
+```{r}
+#| label: taller-esquina
+# fourthcorner(mi_R, mi_L, mi_Q, modeltype = 6, nrepet = 999,
+#              p.adjust.method.G = "none", p.adjust.method.D = "none")
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Escoge tres rasgos que medirías en tu sistema (plantas, fauna del suelo, macroinvertebrados) para responder a un gradiente concreto. ¿Cuántas especies y cuántos sitios necesitarías? Recuerda qué es una réplica en cada prueba.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Una colega calculó, para cada sitio de `aravo`, el promedio de un rasgo ponderado por abundancia (el *promedio ponderado de la comunidad*, CWM) y lo correlacionó con la nieve. Concluyó: *"El rasgo responde con fuerza a la nieve (r = 0.53, p < 0.001, n = 75). Es una adaptación a temporadas cortas."* El "rasgo" era el **último dígito del número de herbario** de cada especie.
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Promedio ponderado del último dígito del número de herbario contra la fecha de deshielo."
+#| fig-width: 6
+#| fig-height: 4
+set.seed(2)
+digito <- sample(0:9, ncol(aravo$spe), replace = TRUE)   # sin ningún sentido biológico
+
+cwm <- as.vector(as.matrix(aravo$spe) %*% digito) / rowSums(aravo$spe)
+prueba_colega <- cor.test(cwm, aravo$env$Snow)
+c(r = unname(prueba_colega$estimate), p = prueba_colega$p.value)
+
+ggplot(data.frame(nieve = aravo$env$Snow, cwm), aes(nieve, cwm)) +
+  geom_point(colour = "firebrick") +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "grey40") +
+  labs(x = "Día de deshielo", y = "Promedio ponderado del \"rasgo\"")
+```
+
+**Pregunta 6.** ¿Cómo puede un número al azar dar p < 0.001? Explica qué se está contando como réplica y qué debería contarse. Prueba el mismo "rasgo" con `fourthcorner(..., modeltype = 6)`, y repite el análisis de la colega con 200 dígitos al azar: ¿en qué porcentaje de las veces sale p < 0.05?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida.
+# Pista: fourthcorner() espera tablas, por ejemplo
+# data.frame(digito, row.names = names(aravo$spe))
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Análisis simétrico o asimétrico | | | |
+| Ordenación previa de cada tabla | | | |
+| Rasgos incluidos | | | |
+| Modelo de permutación | | | |
+| Corrección por pruebas múltiples | | | |
+
+# Cierre
+
+- Si una tabla explica a la otra, RDA o CCA. Si solo quieres saber si concuerdan, co-inercia o Procrustes.
+- El RV y la correlación de Procrustes no son cero por azar: siempre van con su prueba.
+- RLQ resume la relación entre rasgos y ambiente; la cuarta esquina prueba cada pareja.
+- Un rasgo se mide en la especie, no en el sitio. Por eso se permutan sitios y especies, y se reporta el mayor de los dos valores p.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para responder una pregunta como estas: ¿qué cambia si intercambias las dos tablas en la co-inercia? ¿Y en la RDA? ¿Por qué 75 sitios no compensan tener pocas especies cuando la pregunta es sobre un rasgo?
+:::
+
+**Próxima sesión (24).** Series ecológicas: tendencia, filtros y autocorrelación temporal, con el índice ONI del ENSO.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 6.
+- Brown, A. M. et al. (2014). The fourth-corner solution: using predictive models to understand how species traits interact with the environment. *Methods in Ecology and Evolution* 5: 344–352. <https://doi.org/10.1111/2041-210X.12163>
+- Choler, P. (2005). Consistent shifts in Alpine plant traits along a mesotopographical gradient. *Arctic, Antarctic, and Alpine Research* 37: 444–453.
+- Dray, S. et al. (2014). Combining the fourth-corner and the RLQ methods for assessing trait responses to environmental variation. *Ecology* 95: 14–21. <https://doi.org/10.1890/13-0196.1>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Caps. 10 y 11.
+- Thioulouse, J. et al. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Caps. 8 y 11.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```
