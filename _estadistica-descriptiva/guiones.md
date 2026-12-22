@@ -141,7 +141,6 @@ order: 2
 
  - [Exploración de variable continua y categórica](./guiones/explora_encuesta.html)
  - [Adiciones a la exploración univariada](./guiones/explora_encuesta2.html)
- - [Base de datos de la encuesta](./basesdedatos/encuesta.xlsx)
 
 ## Cálculo de nuevas variables y cruce de variables.
 
