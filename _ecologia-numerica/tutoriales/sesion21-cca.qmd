@@ -1,0 +1,475 @@
+---
+title: "¿Dónde está el óptimo de cada especie?"
+subtitle: "Sesión 21 · Análisis de correspondencias canónicas (CCA)"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si cada pez tiene un tramo preferido del río, ¿podemos ubicar ese óptimo en un gradiente ambiental? ¿Y cuándo conviene esto más que una RDA?
+
+**Al terminar podrás:**
+
+1. Explicar la CCA a partir de promedios ponderados.
+2. Ajustar una CCA en R, probarla por permutación y leer su triplot.
+3. Comparar CCA y RDA sobre los mismos datos y justificar cuál usarías.
+4. Reconocer cuándo una especie rara está dominando el resultado.
+
+**Lecturas.** Principal: NEwR (2018) 6.4. Apoyo: L&L (2012) 11.2; TEA (2018) 8.2 y 8.4.2; Warton et al. (2015), *Trends in Ecology & Evolution* 30: 766–779.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Promedios ponderados, 25 min · CCA del Doubs, 35 min · CCA contra RDA y especies raras, 20 min · Taller, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta algún paquete, instálalo una sola vez desde la consola con `install.packages(c("vegan", "ggplot2", "ggrepel", "patchwork"))`.
+
+```{r}
+#| label: paquetes
+library(vegan)       # ordenación, permutaciones y casi todo el curso
+library(ggplot2)     # gráficos
+library(ggrepel)     # rótulos que no se tapan
+library(patchwork)   # unir gráficos en una figura
+
+theme_set(theme_bw())   # el mismo aspecto para todos los gráficos
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 20 vimos que muchas especies no suben ni bajan sin parar a lo largo de un gradiente: tienen un **óptimo** y se hacen escasas a ambos lados. Si el gradiente es largo, casi todas se comportan así.
+
+La CCA mira los datos desde esa idea. En lugar de preguntar "¿cuánto aumenta esta especie por cada unidad de oxígeno?", como la RDA, pregunta **"¿en qué condiciones se concentra esta especie?"**. Es la versión canónica del análisis de correspondencias (CA) de la sesión 15, y hereda sus virtudes y sus defectos.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+En tu sistema de estudio, nombra una especie de óptimo estrecho (solo aparece en ciertas condiciones) y una de óptimo ancho. ¿Cuál quedaría cerca del centro de un gráfico de CCA y cuál en los extremos?
+
+> Respuesta:
+:::
+
+# Intuición con cuatro especies en un gradiente
+
+Siete parcelas ordenadas por humedad y cuatro especies que se van reemplazando.
+
+```{r}
+#| label: fig-juguete
+#| fig-cap: "Cuatro especies que se reemplazan. La línea punteada es el promedio de humedad ponderado por la abundancia de cada especie."
+#| fig-width: 7.5
+#| fig-height: 3.8
+humedad <- 1:7
+reemplazo <- data.frame(
+  A = c(8, 5, 1, 0, 0, 0, 0),
+  B = c(1, 4, 7, 4, 1, 0, 0),
+  C = c(0, 0, 1, 4, 7, 4, 1),
+  D = c(0, 0, 0, 0, 1, 5, 8)
+)
+
+# Promedio ponderado: ¿en qué humedad vive, en promedio, un individuo de cada especie?
+optimo <- colSums(reemplazo * humedad) / colSums(reemplazo)
+optimo
+
+largo <- data.frame(humedad = rep(humedad, 4),
+                    especie = rep(names(reemplazo), each = 7),
+                    abundancia = unlist(reemplazo))
+ggplot(largo, aes(humedad, abundancia, colour = especie)) +
+  geom_line() + geom_point(size = 2) +
+  geom_vline(data = data.frame(especie = names(optimo), optimo),
+             aes(xintercept = optimo, colour = especie), linetype = "dotted", linewidth = 0.8) +
+  scale_colour_viridis_d(end = 0.85) +
+  labs(x = "Humedad (rango)", y = "Abundancia", colour = "Especie")
+```
+
+El óptimo de A es 1.5 y el de D, 6.5. Eso se calcula a mano: cada individuo "vota" por la humedad de su parcela.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Si hacemos una CCA de las cuatro especies contra la humedad, ¿en qué orden quedarán las especies en el eje CCA1? ¿Estarán igual de separadas que sus óptimos?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: juguete-cca
+cca_juguete <- cca(reemplazo ~ humedad)
+puntaje <- scores(cca_juguete, display = "species", choices = 1, scaling = 2)[, 1]
+
+round(rbind(optimo, puntaje_CCA1 = puntaje), 2)
+cor(optimo, puntaje)
+```
+
+La correlación es perfecta (1, o −1 si el eje sale invertido, porque el signo de un eje es arbitrario). **Con una sola variable, la CCA ubica a las especies en su promedio ponderado**, solo que en otra escala. Con varias variables, busca la combinación que mejor separa los óptimos de las especies.
+
+Por dentro la CCA es una RDA con dos cambios:
+
+| | RDA | CCA |
+|---|---|---|
+| Qué descompone | Varianza | Inercia (ji-cuadrado dividido por el total de individuos) |
+| Distancia que conserva | Euclidiana (o Hellinger, si transformas) | Ji-cuadrado |
+| Peso de cada sitio | Igual | Proporcional a su total de individuos |
+| Respuesta que supone | Recta | Un óptimo (joroba) |
+| Datos | Especies transformadas, o cualquier variable cuantitativa | Abundancias o presencia-ausencia **sin transformar con Hellinger**, nunca negativas |
+| Cuidado con | Dobles ceros si no transformas | Especies raras |
+
+# El río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]      # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]   # mismos sitios, mismo orden
+```
+
+## Ajustar la CCA
+
+Usamos las mismas cuatro variables de la sesión 18 y las abundancias originales: la CCA ya incluye su propia forma de relativizar.
+
+```{r}
+#| label: cca-doubs
+modelo_cca <- cca(peces ~ alt + slo + oxy + bdo, data = ambiente)
+modelo_cca
+```
+
+La inercia total es 1.17 y las cuatro variables recogen el 57 %. El primer eje tiene un valor propio de 0.51. En CA y CCA ese valor va de 0 a 1, y uno mayor que 0.5 suele indicar un gradiente con un reemplazo de especies marcado.
+
+```{r}
+#| label: cca-prueba
+set.seed(21)
+RsquareAdj(modelo_cca)
+
+set.seed(21)
+anova(modelo_cca, permutations = 999)
+set.seed(21)
+anova(modelo_cca, by = "axis", permutations = 999)
+```
+
+::: {.callout-tip}
+## Un R² ajustado que cambia en cada corrida
+
+En la CCA, el R² ajustado no tiene fórmula exacta: `vegan` lo estima barajando los datos. Por eso el tercer decimal cambia si no fijas `set.seed()`. Repórtalo con dos decimales.
+:::
+
+## Triplot
+
+```{r}
+#| label: funcion-triplot
+#| code-fold: true
+#| code-summary: "Función triplot_gg(): dibuja un triplot con ggplot2"
+# modelo: resultado de rda() o cca(); escala: 1 (sitios) o 2 (especies)
+# n_especies: cuántas especies rotular, empezando por las más alejadas del origen
+triplot_gg <- function(modelo, escala = 2, n_especies = 12, titulo = NULL) {
+  p <- scores(modelo, display = c("wa", "sp", "bp"), choices = 1:2, scaling = escala)
+  a_tabla <- function(m) {
+    data.frame(x = m[, 1], y = m[, 2], nombre = rownames(m))
+  }
+  sitios   <- a_tabla(p$sites)
+  especies <- a_tabla(p$species)
+  flechas  <- a_tabla(p$biplot)
+
+  # Las flechas ambientales solo indican dirección: se alargan para que se vean
+  alto <- max(abs(c(sitios$x, sitios$y, especies$x, especies$y)))
+  k <- 0.8 * alto / max(abs(c(flechas$x, flechas$y)))
+  flechas$x <- flechas$x * k
+  flechas$y <- flechas$y * k
+
+  lejos <- order(especies$x^2 + especies$y^2, decreasing = TRUE)
+  rotulos <- especies[head(lejos, n_especies), ]
+  pct <- 100 * modelo$CCA$eig[1:2] / modelo$tot.chi
+  ejes <- names(modelo$CCA$eig)[1:2]
+  sitios$orden <- as.numeric(sitios$nombre)
+
+  ggplot() +
+    geom_hline(yintercept = 0, colour = "grey80") +
+    geom_vline(xintercept = 0, colour = "grey80") +
+    geom_point(data = sitios, aes(x, y, colour = orden), size = 2) +
+    geom_text_repel(data = sitios, aes(x, y, label = nombre, colour = orden),
+                    size = 3, show.legend = FALSE, max.overlaps = Inf) +
+    geom_point(data = especies, aes(x, y), shape = 3, colour = "grey45") +
+    geom_text_repel(data = rotulos, aes(x, y, label = nombre), size = 3,
+                    fontface = "italic", colour = "grey25", max.overlaps = Inf) +
+    geom_segment(data = flechas, aes(x = 0, y = 0, xend = x, yend = y),
+                 arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+    geom_text_repel(data = flechas, aes(x, y, label = nombre),
+                    colour = "firebrick", fontface = "bold", max.overlaps = Inf) +
+    scale_colour_viridis_c(end = 0.85) +
+    coord_equal() +
+    labs(x = sprintf("%s (%.1f %% del total)", ejes[1], pct[1]),
+         y = sprintf("%s (%.1f %% del total)", ejes[2], pct[2]),
+         colour = "Sitio", title = titulo)
+}
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+La trucha (`Satr`) vive en la cabecera. El alburno (`Alal`) y la acerina (`Acce`) son del curso bajo y toleran agua con menos oxígeno. ¿Dónde caerán respecto a las flechas `oxy` y `bdo`?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: fig-triplot-cca
+#| fig-cap: "Triplot de la CCA de los peces del Doubs, escalamiento 2. Las cruces son los óptimos de las especies."
+#| fig-width: 8
+#| fig-height: 7
+triplot_gg(modelo_cca, escala = 2, n_especies = 16)
+```
+
+En la CCA las especies se leen como **puntos**, no como flechas. Cada cruz es el centro de la zona donde vive la especie: los sitios cercanos a la cruz son donde tiene su mayor abundancia relativa. Para comparar óptimos frente a una variable, proyecta cada cruz en ángulo recto sobre la flecha.
+
+- `Satr`, `Phph`, `Thth` y `Cogo` están del lado de la altitud y el oxígeno.
+- Las especies del curso bajo (`Icme`, `Acce`, `Blbj`, `Abbr`) están en el extremo opuesto.
+- `Lece` y `Lele`, cerca del origen, pueden ser generalistas o tener su óptimo en condiciones promedio. El gráfico **no distingue** los dos casos; hay que mirar los datos.
+
+```{r}
+#| label: fig-centro
+#| fig-cap: "Dos especies de los tramos medios y bajos frente al oxígeno disuelto: una cerca del origen (Lece) y una lejana (Icme)."
+#| fig-width: 7.5
+#| fig-height: 3.4
+dos <- data.frame(oxy = rep(ambiente$oxy, 2),
+                  especie = factor(rep(c("Lece", "Icme"), each = nrow(peces)), c("Lece", "Icme")),
+                  abundancia = c(peces$Lece, peces$Icme))
+ggplot(dos, aes(oxy, abundancia, colour = especie)) +
+  geom_point(size = 2) +
+  facet_wrap(~ especie) +
+  scale_colour_viridis_d(end = 0.7, guide = "none") +
+  labs(x = "Oxígeno disuelto (mg/L)", y = "Abundancia")
+```
+
+# CCA contra RDA
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+Con los mismos sitios y las mismas variables, ¿la CCA y la RDA contarán la misma historia? ¿Qué especies crees que cambiarán más de lugar?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: fig-comparar
+#| fig-cap: "Mismos datos, dos métodos. Izquierda, RDA con Hellinger; derecha, CCA. El signo de un eje es arbitrario: importa la configuración, no si está a la izquierda o a la derecha."
+#| fig-width: 11
+#| fig-height: 6
+peces_hel <- decostand(peces, method = "hellinger")
+modelo_rda <- rda(peces_hel ~ alt + slo + oxy + bdo, data = ambiente)
+
+triplot_gg(modelo_rda, titulo = "RDA (Hellinger)", n_especies = 8) +
+  triplot_gg(modelo_cca, titulo = "CCA", n_especies = 8) +
+  plot_layout(guides = "collect") & theme(legend.position = "bottom")
+```
+
+```{r}
+#| label: comparar-r2
+set.seed(21)
+data.frame(
+  modelo = c("RDA (Hellinger)", "CCA"),
+  R2 = round(c(RsquareAdj(modelo_rda)$r.squared, RsquareAdj(modelo_cca)$r.squared), 2),
+  R2_ajustado = round(c(RsquareAdj(modelo_rda)$adj.r.squared,
+                        RsquareAdj(modelo_cca)$adj.r.squared), 2)
+)
+```
+
+Los dos métodos coinciden en lo principal: un gradiente de la cabecera al curso bajo, asociado con altitud y oxígeno. Cambian los detalles. La RDA da más protagonismo al tramo contaminado (23 a 25). La CCA destaca a `Cogo`, `Thth` y `Teso`, que están en pocos sitios y tienen su óptimo en la zona media.
+
+::: {.callout-caution}
+## El porcentaje explicado no decide
+
+La RDA reparte varianza y la CCA reparte inercia. Son cantidades distintas, así que 0.55 y 0.50 **no compiten**. La elección se hace por el tipo de respuesta que esperas y por el papel que quieres dar a las especies raras.
+:::
+
+## El precio de una especie rara
+
+En la distancia ji-cuadrado, las diferencias en una especie se dividen por su abundancia total. Una especie con un solo individuo pesa muchísimo. Hagamos el experimento: supongamos que en el sitio 23, donde solo se contaron 4 peces, alguien registra **un solo individuo** de una especie nueva.
+
+::: {.callout-note}
+## Predice antes de ejecutar (5)
+
+Hay más de mil peces en la tabla. ¿Qué porcentaje de la inercia total aportará ese único individuo?
+
+> Porcentaje:
+:::
+
+```{r}
+#| label: especie-rara
+sum(peces)
+peces_rara <- peces
+peces_rara$Rara <- 0
+peces_rara["23", "Rara"] <- 1
+
+aporte_inercia <- function(tabla) {
+  P <- as.matrix(tabla) / sum(tabla)
+  esperado <- outer(rowSums(P), colSums(P))
+  inercia <- colSums((P - esperado)^2 / esperado)
+  100 * inercia / sum(inercia)
+}
+aporte_varianza <- function(tabla) {
+  v <- apply(decostand(tabla, "hellinger"), 2, var)
+  100 * v / sum(v)
+}
+round(c(CCA_inercia = aporte_inercia(peces_rara)[["Rara"]],
+        RDA_varianza_Hellinger = aporte_varianza(peces_rara)[["Rara"]]), 1)
+```
+
+Un solo pez aporta cerca del 15 % de toda la inercia, casi tanto como la trucha, y apenas el 1.4 % de la varianza con Hellinger. El efecto es tan fuerte porque se juntan dos cosas: la especie es rara **y** el sitio tiene muy pocos individuos.
+
+Las salidas habituales son retirar, con una regla escrita de antemano, las especies que aparecen en uno o dos sitios; usar `downweight()`, que les baja el peso; o cambiar a una RDA con Hellinger.
+
+# Taller: tus sitios y tus especies
+
+Trabajas con 22 de los 29 sitios con peces, elegidos con tu número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- as.character(sort(as.integer(sample(rownames(peces), 22))))
+mis_sitios
+
+mis_peces <- peces[mis_sitios, ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]
+mi_ambiente <- ambiente[mis_sitios, ]
+
+sort(colSums(mis_peces > 0))[1:6]   # tus especies más raras: ¿en cuántos sitios están?
+```
+
+**Pregunta 1 (promedio ponderado).** Calcula a mano, con `sum()`, el promedio de oxígeno ponderado por abundancia para **tres** especies de tu subconjunto. Antes de calcular, escribe el orden que esperas.
+
+```{r}
+#| label: taller-optimos
+# Para una especie: sum(mis_peces$Satr * mi_ambiente$oxy) / sum(mis_peces$Satr)
+```
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Ajusta una CCA con tres variables que puedas justificar. Reporta R² ajustado, prueba global y número de ejes que interpretas.
+
+```{r}
+#| label: taller-cca
+# mi_cca <- cca(mis_peces ~ ... + ... + ..., data = mi_ambiente)
+```
+
+> Respuesta:
+
+**Pregunta 3 (triplot).** Dibuja tu triplot. ¿El orden de tus tres especies a lo largo de la flecha `oxy` coincide con el de la pregunta 1? Si no coincide, ¿por qué puede pasar?
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Quita la especie presente en menos sitios de tu subconjunto y repite. ¿Cambió la inercia total? ¿Cambió la posición de algún sitio? ¿Qué regla propones para las especies raras?
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** En tu tesis, ¿las especies raras son ruido de muestreo o son justamente lo que te interesa? ¿Qué método escogerías según tu respuesta: CCA, RDA con Hellinger o db-RDA?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Una colega repitió el análisis de correspondencias del Doubs con la tabla que incluye el registro nuevo y concluyó: *"El segundo eje revela un ambiente único en el sitio 23, con una fauna propia que no existe en el resto del río. Recomendamos protegerlo como zona especial."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Análisis de la colega (no lo uses como modelo)."
+#| fig-width: 6.5
+#| fig-height: 4.5
+ca_colega <- cca(peces_rara)
+puntos <- as.data.frame(scores(ca_colega, display = "sites", choices = 1:2))
+puntos$sitio <- rownames(puntos)
+ggplot(puntos, aes(CA1, CA2, label = sitio)) +
+  geom_point(colour = "firebrick") +
+  geom_text_repel(size = 3) +
+  labs(title = "CA de los peces del Doubs")
+```
+
+**Pregunta 6.** El sitio 23 es el tramo más contaminado del río. Explica qué está mostrando en realidad el segundo eje, corrige el análisis y compara la posición del sitio 23 antes y después. ¿Qué información de campo pedirías antes de aceptar ese registro?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| CCA o RDA | | | |
+| Regla para especies raras | | | |
+| Variables explicativas | | | |
+| Escalamiento del triplot | | | |
+| Ejes interpretados | | | |
+
+# Cierre
+
+- La CCA ubica a cada especie en su óptimo: el promedio de las condiciones donde vive, ponderado por su abundancia.
+- Conserva la distancia ji-cuadrado y funciona bien con gradientes largos y reemplazo de especies.
+- Las especies raras en sitios pobres pueden inventarse un eje. Se decide qué hacer con ellas antes de ver el resultado.
+- El porcentaje explicado por una CCA no se compara con el de una RDA.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para responder una pregunta como estas: señala una especie de tu triplot y di en qué condiciones vive; ¿cómo sabes que una especie en el centro es generalista? ¿Qué pasaría si aplicaras Hellinger antes de la CCA?
+:::
+
+**Próxima sesión (22).** Grupos de sitios: análisis inter e intraclases, PERMANOVA y dispersión, con `meaudret` y `dune`.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 6.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 11.
+- Thioulouse, J. et al. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Cap. 8.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+- Warton, D. I. et al. (2015). So many variables: joint modeling in community ecology. *Trends in Ecology & Evolution* 30: 766–779. <https://doi.org/10.1016/j.tree.2015.09.007>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

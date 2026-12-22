@@ -1,0 +1,497 @@
+---
+title: "¿Hasta dónde se parecen los vecinos?"
+subtitle: "Sesión 26 · Pesos espaciales, autocorrelación, correlogramas y superficies de tendencia"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿A qué distancia deja de parecerse una muestra a su vecina?
+
+**Al terminar podrás:**
+
+1. Convertir coordenadas en vecinos y pesos espaciales, y defender esa elección.
+2. Calcular el índice I de Moran, probarlo por permutación y leer un correlograma.
+3. Separar una tendencia espacial amplia de la autocorrelación a corta distancia, para una variable y para toda la comunidad.
+
+**Lecturas.** Principal: Fletcher y Fortin (2018), *Spatial Ecology and Conservation Modeling*, caps. 1 a 5. Apoyo: L&L (2012) 13.1; NEwR (2018) 7.2 y 7.3; TEA (2018) 12.2 a 12.4. Sobre la prueba de Mantel: Legendre, Fortin y Borcard (2015).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con seis parcelas, 30 min · Ácaros: vecinos y correlogramas, 30 min · Tendencia y comunidad, 20 min · Taller, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)      # gráficos
+library(vegan)        # datos mite, Hellinger, RDA y correlograma de Mantel
+library(spdep)        # vecinos y pesos espaciales
+library(adespatial)   # distancia mínima que conecta todos los puntos
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** núcleos de musgo en la sección 7, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+"Todo está relacionado con todo lo demás, pero las cosas cercanas están más relacionadas que las distantes." Es la primera ley de la geografía, de Waldo Tobler. En ecología tiene dos orígenes que conviene separar (NEwR, sección 7.2):
+
+- **Dependencia inducida.** El ambiente está organizado en el espacio (un gradiente de humedad, una ladera) y las especies lo siguen.
+- **Autocorrelación propia.** Los organismos mismos crean la agrupación: se dispersan poco, se reproducen cerca, se atraen o se excluyen.
+
+El patrón en el mapa puede ser idéntico. Hoy medimos el patrón; en la sesión 27 trataremos de repartirlo entre ambiente y espacio.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en dos muestras de suelo de tu zona de estudio. ¿A qué distancia crees que dejan de parecerse en humedad? ¿Y en abundancia de un insecto pequeño que no vuela?
+
+> Humedad: ... Insecto: ...
+:::
+
+# Intuición con seis parcelas
+
+Seis parcelas en línea, separadas 1 m, con su humedad (en %). Compara dos arreglos de **los mismos seis números**:
+
+```{r}
+#| label: juguete
+ordenado  <- c(20, 30, 40, 70, 80, 90)
+alternado <- c(20, 90, 30, 80, 40, 70)
+c(media_ordenado = mean(ordenado), media_alternado = mean(alternado))
+```
+
+La media y la varianza son idénticas. Lo único que cambia es **quién está al lado de quién**, y eso ningún resumen de las primeras sesiones lo ve.
+
+## Paso 1: decidir quiénes son vecinos
+
+Una **matriz de pesos** $W$ tiene un 1 si dos parcelas son vecinas y un 0 si no lo son. Aquí, vecinas son las que están a 1 m.
+
+```{r}
+#| label: pesos-juguete
+posicion <- 1:6
+W <- as.matrix(dist(posicion))
+W <- (W == 1) * 1
+W
+```
+
+## Paso 2: comparar cada parcela con sus vecinas
+
+El índice I de Moran es una correlación entre cada valor y los de sus vecinos:
+
+$$I = \frac{n}{\sum w_{ij}} \cdot \frac{\sum_i \sum_j w_{ij}\,(y_i - \bar{y})(y_j - \bar{y})}{\sum_i (y_i - \bar{y})^2}$$
+
+Es el pariente espacial del $r_1$ de la sesión 24. Positivo: los vecinos se parecen. Negativo: los vecinos contrastan. Si no hay patrón, su valor esperado no es cero sino $-1/(n-1)$, que se acerca a cero cuando $n$ crece.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Qué signo tendrá I en cada arreglo?
+
+> Ordenado: ... Alternado: ...
+:::
+
+```{r}
+#| label: moran-juguete
+moran_I <- function(y, W) {
+  z <- y - mean(y)
+  length(y) / sum(W) * sum(W * outer(z, z)) / sum(z^2)
+}
+
+round(c(ordenado = moran_I(ordenado, W), alternado = moran_I(alternado, W)), 2)
+```
+
+## Paso 3: ¿podría ser azar?
+
+Como en la sesión 5, revolvemos los valores entre las parcelas muchas veces y miramos en qué fracción de los casos sale un I tan alto como el observado.
+
+```{r}
+#| label: permutacion-juguete
+moran_prueba <- function(y, W, nperm = 999) {
+  observado <- moran_I(y, W)
+  azar <- replicate(nperm, moran_I(sample(y), W))
+  esperado <- -1 / (length(y) - 1)
+  # prueba de dos colas: qué tan lejos del valor esperado
+  p <- (sum(abs(azar - esperado) >= abs(observado - esperado) - 1e-12) + 1) / (nperm + 1)
+  c(I = observado, p = p)
+}
+
+set.seed(26)
+round(moran_prueba(ordenado, W), 3)
+```
+
+Aquí permutar **sí** es correcto, a diferencia del periodograma de la sesión 25: la hipótesis nula es justamente que no hay ninguna estructura espacial. Con seis parcelas la prueba alcanza a detectar un orden perfecto como este, pero no detectaría un patrón más sutil.
+
+# Los ácaros de una turbera
+
+`mite` contiene 70 núcleos de musgo y suelo con 35 especies de ácaros oribátidos, tomados en una franja de 2.5 m × 10 m al borde de un lago en Quebec, Canadá (Borcard, Legendre y Drapeau 1992). `mite.env` tiene el ambiente y `mite.xy` las coordenadas en metros.
+
+```{r}
+#| label: datos
+data(mite); data(mite.env); data(mite.xy)
+
+mapa <- data.frame(mite.xy, mite.env, riqueza = specnumber(mite))
+head(mapa, 4)
+```
+
+```{r}
+#| label: fig-mapas
+#| fig-cap: "Contenido de agua, densidad del sustrato y riqueza, cada una en unidades estandarizadas. El bosque está abajo y el agua libre arriba."
+#| fig-width: 8
+#| fig-height: 6
+estandar <- function(v) as.numeric(scale(v))
+mapas <- rbind(
+  data.frame(mite.xy, valor = estandar(mapa$WatrCont), variable = "Agua (WatrCont)"),
+  data.frame(mite.xy, valor = estandar(mapa$SubsDens), variable = "Densidad (SubsDens)"),
+  data.frame(mite.xy, valor = estandar(mapa$riqueza),  variable = "Riqueza de especies")
+)
+
+ggplot(mapas, aes(x, y, fill = valor)) +
+  geom_point(shape = 21, size = 3.5) +
+  scale_fill_viridis_c() +
+  coord_equal() +
+  scale_x_continuous(breaks = 0:2) +
+  facet_wrap(~ variable) +
+  labs(x = "x (m)", y = "y (m)", fill = "Valor z")
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Solo con los mapas: ¿cuál de las tres variables tendrá el I de Moran más bajo?
+
+> Mi predicción:
+:::
+
+## ¿Quién es vecino de quién?
+
+En el campo no hay una respuesta única. Tres opciones razonables para los mismos 70 puntos: todos los que estén hasta 1.01 m (la distancia más corta que no deja a nadie aislado), los cuatro más cercanos, o el grafo de Gabriel (dos puntos son vecinos si no hay otro dentro del círculo que los tiene como diámetro).
+
+```{r}
+#| label: fig-vecinos
+#| fig-cap: "Tres definiciones de vecindad para los mismos núcleos."
+#| fig-width: 8
+#| fig-height: 6
+xy <- as.matrix(mite.xy)
+umbral <- give.thresh(dist(xy))   # distancia más corta que no deja a nadie aislado
+
+vecindades <- list(
+  "Hasta 1.01 m"        = dnearneigh(xy, 0, umbral + 1e-6),
+  "Cuatro más cercanos"       = knn2nb(knearneigh(xy, k = 4), sym = TRUE),
+  "Gabriel"                   = graph2nb(gabrielneigh(xy), sym = TRUE)
+)
+
+segmentos <- do.call(rbind, lapply(names(vecindades), function(nombre) {
+  pares <- which(nb2mat(vecindades[[nombre]], style = "B") == 1, arr.ind = TRUE)
+  data.frame(x = xy[pares[, 1], 1], y = xy[pares[, 1], 2],
+             xend = xy[pares[, 2], 1], yend = xy[pares[, 2], 2], tipo = nombre)
+}))
+
+ggplot(segmentos) +
+  geom_segment(aes(x, y, xend = xend, yend = yend), color = "grey60") +
+  geom_point(data = mite.xy, aes(x, y), color = "#440154", size = 1.5) +
+  coord_equal() +
+  scale_x_continuous(breaks = 0:2) +
+  facet_wrap(~ tipo) +
+  labs(x = "x (m)", y = "y (m)")
+```
+
+```{r}
+#| label: moran-vecindades
+set.seed(26)
+tabla <- sapply(vecindades, function(nb) {
+  pesos <- nb2mat(nb, style = "B")
+  c(agua     = moran_I(mapa$WatrCont, pesos),
+    densidad = moran_I(mapa$SubsDens, pesos),
+    riqueza  = moran_I(mapa$riqueza, pesos))
+})
+round(tabla, 2)
+```
+
+El valor cambia con la vecindad, pero la conclusión gruesa no: agua y riqueza tienen estructura espacial fuerte y la densidad del sustrato casi ninguna. Cuando la conclusión depende de la vecindad elegida, hay que decirlo.
+
+# El correlograma: I a cada distancia
+
+Un solo I resume una sola escala. Si repetimos la cuenta para parejas separadas 0–1 m, 1–2 m, 2–3 m, y así sucesivamente, obtenemos un **correlograma**.
+
+```{r}
+#| label: funcion-correlograma
+correlograma <- function(y, xy, ancho = 1, max_dist = 8, nperm = 999) {
+  D <- as.matrix(dist(xy))
+  limites <- seq(0, max_dist, by = ancho)
+  resultado <- lapply(seq_len(length(limites) - 1), function(i) {
+    W <- (D > limites[i] & D <= limites[i + 1]) * 1
+    prueba <- moran_prueba(y, W, nperm)
+    data.frame(distancia = limites[i] + ancho / 2, pares = sum(W) / 2,
+               I = prueba[["I"]], p = prueba[["p"]])
+  })
+  resultado <- do.call(rbind, resultado)
+  resultado$p_holm <- p.adjust(resultado$p, method = "holm")   # varias pruebas a la vez
+  resultado
+}
+```
+
+```{r}
+#| label: fig-correlogramas
+#| fig-cap: "Correlogramas de Moran. Relleno: p corregido (Holm) menor que 0.05."
+#| fig-width: 9
+#| fig-height: 3.5
+set.seed(26)
+correlogramas <- rbind(
+  cbind(correlograma(mapa$WatrCont, xy), variable = "Agua"),
+  cbind(correlograma(mapa$SubsDens, xy), variable = "Densidad"),
+  cbind(correlograma(mapa$riqueza, xy),  variable = "Riqueza")
+)
+
+dibujar_correlograma <- function(datos) {
+  ggplot(datos, aes(distancia, I)) +
+    geom_hline(yintercept = 0, color = "grey60") +
+    geom_line(color = "#31688E") +
+    geom_point(aes(fill = p_holm < 0.05), shape = 21, size = 3, color = "#31688E") +
+    scale_fill_manual(values = c(`TRUE` = "#31688E", `FALSE` = "white"), guide = "none") +
+    labs(x = "Distancia (m)", y = "I de Moran")
+}
+dibujar_correlograma(correlogramas) + facet_wrap(~ variable)
+
+subset(correlogramas, variable == "Agua")
+```
+
+La **forma** cuenta la historia:
+
+| Forma del correlograma | Lo que suele significar |
+|---|---|
+| Baja de positivo a negativo sin volver | Un gradiente que cruza toda el área |
+| Baja a cero y se queda ahí | Parches: el cruce por cero da su tamaño aproximado |
+| Sube y baja varias veces | Parches que se repiten a distancia regular |
+| Plano cerca de cero | Sin estructura a las escalas muestreadas |
+
+Agua y riqueza siguen la primera fila: son gradientes de la orilla del bosque a la del lago. La densidad no muestra estructura.
+
+::: {.callout-warning}
+## Por qué corregir los valores p
+
+Son ocho pruebas por variable. Con ocho oportunidades al 5 %, la probabilidad de que al menos una salga "significativa" por azar ronda el 34 % si fueran independientes. La corrección de Holm lo controla. Desconfía también de las distancias más grandes: tienen menos pares y dependen de pocos puntos en los extremos.
+:::
+
+# Tendencia: quitar el gradiente para ver lo demás
+
+## Superficies de tendencia
+
+Un gradiente grande tapa los parches pequeños. Una **superficie de tendencia** es una regresión contra las coordenadas. Para toda la comunidad usamos la RDA de la sesión 18 con `x` y `y` como variables explicativas.
+
+```{r}
+#| label: tendencia-comunidad
+mite_h <- decostand(mite, "hellinger")
+
+plano <- rda(mite_h ~ x + y, data = mite.xy)
+curva <- rda(mite_h ~ poly(x, 2) + poly(y, 2) + x:y, data = mite.xy)
+
+set.seed(26)
+anova(plano)
+round(c(plano = RsquareAdj(plano)$adj.r.squared,
+        curva = RsquareAdj(curva)$adj.r.squared), 3)
+```
+
+Solo con las coordenadas, un plano explica el 26 % de la variación de la comunidad. La superficie curva sube a 31 % ($R^2$ ajustado). Cuanto más flexible es la superficie, más se parece a "todo el espacio" y menos a una tendencia. Aquí quitamos solo el plano y dejamos lo demás para estudiarlo.
+
+## Qué queda después
+
+```{r}
+#| label: fig-sin-tendencia
+#| fig-cap: "Correlograma de la riqueza antes y después de quitar el plano."
+#| fig-width: 8
+#| fig-height: 3.5
+riqueza_sin <- resid(lm(riqueza ~ x + y, data = mapa))
+
+set.seed(26)
+antes_despues <- rbind(
+  cbind(correlograma(mapa$riqueza, xy), serie = "Riqueza original"),
+  cbind(correlograma(riqueza_sin, xy),  serie = "Sin tendencia")
+)
+dibujar_correlograma(antes_despues) + facet_wrap(~ serie)
+round(subset(antes_despues, serie == "Sin tendencia")[, 1:5], 3)
+```
+
+Después de quitar el plano no queda nada: toda la estructura espacial de la riqueza era el gradiente del bosque al lago. El **número** de especies no forma parches. Falta ver si los forman las **especies mismas**, que pueden reemplazarse unas a otras sin que cambie la riqueza.
+
+## La comunidad completa: correlograma de Mantel
+
+Para muchas especies a la vez se comparan dos matrices de distancias: la ecológica y la geográfica, clase por clase. Valores positivos significan que, a esa distancia, las comunidades se parecen **más** que el promedio.
+
+```{r}
+#| label: fig-mantel
+#| fig-cap: "Correlograma de Mantel de la comunidad sin tendencia. Relleno: p corregido menor que 0.05."
+#| fig-width: 7
+#| fig-height: 3.5
+comunidad_sin <- resid(lm(as.matrix(mite_h) ~ x + y, data = mite.xy))
+
+set.seed(26)
+mantel <- mantel.correlog(dist(comunidad_sin), XY = xy, nperm = 999)
+mantel_tabla <- na.omit(as.data.frame(mantel$mantel.res))
+names(mantel_tabla) <- c("distancia", "pares", "r", "p", "p_holm")
+
+ggplot(mantel_tabla, aes(distancia, r)) +
+  geom_hline(yintercept = 0, color = "grey60") +
+  geom_line(color = "#31688E") +
+  geom_point(aes(fill = p_holm < 0.05), shape = 21, size = 3, color = "#31688E") +
+  scale_fill_manual(values = c(`TRUE` = "#31688E", `FALSE` = "white"), guide = "none") +
+  labs(x = "Distancia (m)", y = "r de Mantel")
+```
+
+Incluso sin el gradiente, los núcleos separados hasta cerca de 1.5 m tienen comunidades más parecidas de lo esperado, y entre unos 2.5 y 4.5 m, menos. Hay parches de composición de escala corta que ni el gradiente ni la riqueza dejaban ver.
+
+::: {.callout-caution}
+## Mantel sí, pero solo así
+
+La prueba de Mantel simple (una matriz de distancias ecológicas contra una de distancias geográficas) se usó mucho para decir "hay efecto del espacio". Legendre, Fortin y Borcard (2015) muestran que tiene poco poder para eso y recomiendan otros métodos, como los de la sesión 27. Guillot y Rousset (2013) advierten además que las pruebas de Mantel, incluida la parcial, dan demasiados falsos positivos cuando las dos variables tienen autocorrelación espacial. Aquí la usamos solo para describir a qué distancias hay parecido.
+:::
+
+# Taller: tus propios núcleos
+
+Trabajas con 50 de los 70 núcleos, elegidos con tu número de documento, y con la especie que también te toque.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_nucleos <- sort(sample(70, 50))
+frecuentes <- names(mite)[colSums(mite[mis_nucleos, ] > 0) >= 20]
+mi_especie <- sample(frecuentes, 1)
+
+mi_xy <- xy[mis_nucleos, ]
+mi_abundancia <- log1p(mite[mis_nucleos, mi_especie])   # log(1 + abundancia), sesión 4
+mi_mapa <- mapa[mis_nucleos, ]
+
+mi_especie
+give.thresh(dist(mi_xy))   # distancia mínima que conecta tus núcleos
+```
+
+**Pregunta 1 (predicción).** Dibuja el mapa de tu especie. Antes de calcular, dibuja a mano la forma que esperas para su correlograma.
+
+```{r}
+#| label: taller-mapa
+ggplot(data.frame(mi_xy, abundancia = mi_abundancia), aes(x, y, fill = abundancia)) +
+  geom_point(shape = 21, size = 3.5) +
+  scale_fill_viridis_c() +
+  coord_equal() +
+  scale_x_continuous(breaks = 0:2) +
+  labs(x = "x (m)", y = "y (m)", fill = "log(1 + n)", title = mi_especie)
+```
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Calcula el correlograma de tu especie, dibújalo y di a cuál fila de la tabla de la sección 5 se parece.
+
+```{r}
+#| label: taller-correlograma
+# Completa: correlograma(mi_abundancia, mi_xy) y dibujar_correlograma(...)
+```
+
+> Respuesta:
+
+**Pregunta 3 (comparación).** Quita la tendencia con `lm()` sobre las coordenadas y repite. ¿Qué parte del patrón era gradiente y qué parte queda? ¿Qué rasgo del ácaro o del musgo podría producir lo que queda?
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Repite con `ancho = 0.5` y con `ancho = 2`. ¿Qué distancia de cruce por cero leerías en cada caso? Mira la columna `pares` y di en cuál confías más.
+
+```{r}
+#| label: taller-sensibilidad
+# correlograma(mi_abundancia, mi_xy, ancho = 0.5)
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** En tu zona de estudio, ¿cómo definirías "vecino"? Piensa si basta la distancia en línea recta o si importan la pendiente, el cauce, el viento o los caminos. ¿Qué separación entre parcelas usarías y por qué?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega analizó la densidad del sustrato y concluyó: *"La densidad forma parches que se repiten: el correlograma es significativo a los 8 pasos de vecindad (p = 0.04). Los ácaros deben estar respondiendo a esa estructura."*
+
+```{r}
+#| label: analisis-malo
+colega <- sp.correlogram(vecindades[[1]], mapa$SubsDens, order = 8,
+                         method = "I", zero.policy = TRUE)
+colega
+```
+
+**Pregunta 6.** Encuentra al menos tres problemas. Pistas: cuántas pruebas hay en la tabla, cuántos núcleos quedan en la última fila (el número entre paréntesis) y qué análisis respaldaría la segunda frase. Corrige la tabla y reescribe la conclusión.
+
+```{r}
+#| label: analisis-corregido
+# Pista: print(colega, p.adj.method = "holm")
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Definición de vecino | | | |
+| Ancho de las clases de distancia | | | |
+| Distancia máxima interpretada | | | |
+| Quitar o no la tendencia | | | |
+| Corrección de los valores p | | | |
+
+# Cierre
+
+- La autocorrelación espacial es la misma idea de la sesión 24, pero el "antes y después" se reemplaza por una matriz de vecinos que **tú** defines.
+- El I de Moran resume una escala; el correlograma muestra todas.
+- Un gradiente produce un correlograma que cae de positivo a negativo. Hay que quitarlo para ver los parches.
+- El patrón no dice la causa. Un mismo mapa puede venir del ambiente o de la dispersión.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu correlograma y responder una pregunta como estas: ¿qué pasaría con tu I si los vecinos fueran los que están a menos de 3 m? ¿Por qué aquí se pueden revolver los datos y en el periodograma no? ¿Qué verías si hubieras tomado los núcleos cada 5 m?
+:::
+
+**Próxima sesión (27).** dbMEM y MULTISPATI: usar la estructura espacial como variable explicativa y repartir la variación entre ambiente y espacio.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 7.
+- Borcard, D., Legendre, P. y Drapeau, P. (1992). Partialling out the spatial component of ecological variation. *Ecology* 73: 1045–1055. <https://doi.org/10.2307/1940179>
+- Fletcher, R. y Fortin, M.-J. (2018). *Spatial Ecology and Conservation Modeling*. Springer. <https://doi.org/10.1007/978-3-030-01989-1>
+- Guillot, G. y Rousset, F. (2013). Dismantling the Mantel tests. *Methods in Ecology and Evolution* 4: 336–344. <https://doi.org/10.1111/2041-210x.12018>
+- Legendre, P., Fortin, M.-J. y Borcard, D. (2015). Should the Mantel test be used in spatial analysis? *Methods in Ecology and Evolution* 6: 1239–1247. <https://doi.org/10.1111/2041-210X.12425>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 13.
+- Thioulouse, J. et al. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Cap. 12.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

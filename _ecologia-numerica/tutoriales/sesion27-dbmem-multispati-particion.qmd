@@ -1,0 +1,470 @@
+---
+title: "¿Es el ambiente, es el espacio o son los dos?"
+subtitle: "Sesión 27 · dbMEM, MULTISPATI y partición espacio-ambiente"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿Cuánto de la comunidad explica el ambiente, cuánto el espacio y cuánto no se puede separar?
+
+**Al terminar podrás:**
+
+1. Explicar qué es un mapa de eigenvectores de Moran (dbMEM) y usarlo como variable explicativa.
+2. Repartir la variación de una comunidad entre ambiente y espacio e interpretar cada fracción.
+3. Usar MULTISPATI para encontrar los gradientes que además tienen estructura espacial.
+
+**Lecturas.** Principal: Dray et al. (2012), *Ecological Monographs* 82: 257–275. Apoyo: L&L (2012) 14.1; NEwR (2018) 7.4; TEA (2018) 12.5; Bauman et al. (2018a, 2018b).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con un transecto, 20 min · dbMEM en los ácaros, 30 min · Partición, 20 min · MULTISPATI, 10 min · Taller 6, 25 min · Cierre, 5 min.
+
+**Entrega de hoy.** Taller 6.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)      # gráficos
+library(vegan)        # datos mite, RDA y partición de la variación
+library(ade4)         # PCA con dudi.pca
+library(adespatial)   # dbmem, forward.sel y multispati
+library(spdep)        # vecinos y pesos espaciales
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** sitios del Doubs en la sección 7, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 26 vimos que los ácaros de la turbera tienen estructura espacial a dos escalas: un gradiente del bosque al lago y parches de composición de poco más de un metro. La pregunta ahora es **de dónde sale** esa estructura. Hay tres situaciones posibles:
+
+- Las especies siguen al agua y al sustrato, que están organizados en el espacio.
+- Las especies se agrupan por algo que no medimos, o por su propia dispersión.
+- Las dos cosas ocurren a la vez y los datos no permiten separarlas del todo.
+
+Para compararlas necesitamos escribir "el espacio" como un conjunto de variables, igual que el ambiente. Eso es lo que hace dbMEM.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+De la variación de los ácaros, ¿qué porcentaje crees que explica solo el ambiente, qué porcentaje solo el espacio y qué porcentaje comparten?
+
+> Ambiente solo: ... Compartido: ... Espacio solo: ... Sin explicar: ...
+:::
+
+# Intuición con un transecto
+
+## Ondas como variables explicativas
+
+Tomemos 30 puntos en línea, a 1 m uno del otro. `dbmem()` toma las distancias entre puntos, conserva solo las cortas (los vecinos) y extrae los vectores propios (sesión 7). Cada vector propio es un patrón espacial posible.
+
+```{r}
+#| label: fig-mem-transecto
+#| fig-cap: "Cuatro de los patrones que dbMEM construye para un transecto de 30 puntos."
+#| fig-width: 9
+#| fig-height: 4.5
+transecto <- 1:30
+mem_transecto <- dbmem(transecto)
+ncol(mem_transecto)
+
+elegidos <- c(1, 2, 5, 10)
+patrones <- data.frame(
+  posicion = rep(transecto, 4),
+  valor = unlist(as.data.frame(mem_transecto)[, elegidos]),
+  mem = rep(paste0("MEM", elegidos), each = 30)
+)
+patrones$mem <- factor(patrones$mem, levels = paste0("MEM", elegidos))
+
+ggplot(patrones, aes(posicion, valor)) +
+  geom_line(color = "#31688E") + geom_point(size = 1, color = "#31688E") +
+  facet_wrap(~ mem) +
+  labs(x = "Posición (m)", y = "Valor")
+```
+
+Son ondas, como las del periodograma de la sesión 25. Las primeras son amplias (escala gruesa) y las últimas, estrechas (escala fina). La diferencia es que dbMEM también funciona en dos dimensiones y con puntos irregulares, donde un seno no se puede escribir. Por defecto, la función devuelve solo los patrones con autocorrelación positiva.
+
+## Recuperar un patrón escondido
+
+Inventemos una especie que forma un parche amplio, y le agregamos ruido.
+
+```{r}
+#| label: juguete-recuperar
+set.seed(27)
+especie <- 2 * dnorm(transecto, mean = 10, sd = 4) / dnorm(0, sd = 4) + rnorm(30, sd = 0.5)
+
+modelo <- lm(especie ~ ., data = as.data.frame(mem_transecto))
+round(c(R2 = summary(modelo)$r.squared, R2_ajustado = summary(modelo)$adj.r.squared), 2)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Ahora la especie será **puro azar**, sin ningún patrón. Con las mismas variables dbMEM, ¿cuánto valdrán el $R^2$ y el $R^2$ ajustado en promedio?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: juguete-azar
+set.seed(27)
+azar <- replicate(500, {
+  s <- summary(lm(rnorm(30) ~ ., data = as.data.frame(mem_transecto)))
+  c(R2 = s$r.squared, R2_ajustado = s$adj.r.squared)
+})
+round(rowMeans(azar), 2)
+```
+
+Con tantas ondas disponibles, el azar "se explica" en casi la mitad. El $R^2$ ajustado descuenta esa ventaja y queda cerca de cero. Por eso, con dbMEM, **solo se informa el $R^2$ ajustado**.
+
+# dbMEM en los ácaros
+
+## Quitar primero la tendencia
+
+```{r}
+#| label: datos
+data(mite); data(mite.env); data(mite.xy)
+mite_h <- decostand(mite, "hellinger")
+xy <- as.matrix(mite.xy)
+
+set.seed(27)
+anova(rda(mite_h ~ x + y, data = mite.xy))
+
+mite_sin <- resid(lm(as.matrix(mite_h) ~ x + y, data = mite.xy))   # sin el plano
+```
+
+Hay un gradiente fuerte. dbMEM podría describirlo, pero gastaría en eso varias de sus ondas. Lo quitamos aquí y lo recuperamos como variable aparte en la partición.
+
+## Construir y probar, en este orden
+
+```{r}
+#| label: dbmem-global
+mem <- as.data.frame(dbmem(xy, silent = FALSE))
+ncol(mem)
+
+set.seed(27)
+modelo_global <- rda(mite_sin ~ ., data = mem)
+anova(modelo_global)
+r2_global <- RsquareAdj(modelo_global)$adj.r.squared
+round(r2_global, 3)
+```
+
+Primero se prueba el modelo con **todas** las variables espaciales. Solo si es significativo se pasa a elegir cuáles. La selección se detiene cuando una variable no aporta (p > 0.05) o cuando el $R^2$ ajustado supera al del modelo completo. Es el doble criterio de Blanchet, Legendre y Borcard (2008) que usamos en la sesión 19.
+
+```{r}
+#| label: seleccion
+set.seed(27)
+seleccion <- forward.sel(mite_sin, as.matrix(mem), adjR2thresh = r2_global,
+                         nperm = 999)
+seleccion[, c("variables", "AdjR2Cum", "pvalue")]
+
+mem_elegidos <- mem[, sort(seleccion$order)]
+```
+
+::: {.callout-note}
+## Los valores p cambian un poco
+
+Las permutaciones son azar. Con otra semilla puede entrar o salir alguna de las últimas variables. Las primeras son estables. Si tu conclusión depende de la última variable, no es una conclusión firme.
+:::
+
+## Ver el patrón
+
+```{r}
+#| label: fig-ejes-espaciales
+#| fig-cap: "Los dos primeros ejes de la RDA de los ácaros (sin tendencia) contra los dbMEM elegidos."
+#| fig-width: 7
+#| fig-height: 5.5
+modelo_espacial <- rda(mite_sin ~ ., data = mem_elegidos)
+ejes <- scores(modelo_espacial, display = "lc", choices = 1:2, scaling = 1)
+en_mapa <- data.frame(rbind(xy, xy), valor = c(ejes[, 1], ejes[, 2]),
+                      eje = rep(c("Eje 1", "Eje 2"), each = nrow(xy)))
+
+ggplot(en_mapa, aes(x, y, fill = valor)) +
+  geom_point(shape = 21, size = 3.5) +
+  scale_fill_viridis_c() +
+  coord_equal() +
+  scale_x_continuous(breaks = 0:2) +
+  facet_wrap(~ eje) +
+  labs(x = "x (m)", y = "y (m)", fill = "Valor")
+```
+
+Los colores forman manchas: grupos de núcleos vecinos con comunidades parecidas, más allá del gradiente general. La pregunta siguiente es si el ambiente medido explica esas manchas.
+
+# Partición: ambiente, tendencia y dbMEM
+
+```{r}
+#| label: varpart
+particion <- varpart(mite_h, mite.env, mite.xy, mem_elegidos)
+fracciones <- particion$part$indfract
+data.frame(R2_ajustado = round(fracciones$Adj.R.square, 3),
+           row.names = rownames(fracciones))
+```
+
+En esta salida, X1 es el ambiente, X2 la tendencia (`x`, `y`) y X3 los dbMEM elegidos. Son ocho pedazos. Los reunimos en cuatro que se pueden interpretar:
+
+```{r}
+#| label: fig-particion
+#| fig-cap: "Partición de la variación de la comunidad de ácaros (R² ajustado)."
+#| fig-width: 8
+#| fig-height: 2.8
+f <- setNames(fracciones$Adj.R.square, substr(rownames(fracciones), 2, 2))
+resumen <- data.frame(
+  parte = c("Ambiente solo", "Ambiente con estructura espacial", "Espacio solo", "Sin explicar"),
+  valor = c(f[["a"]],
+            f[["d"]] + f[["f"]] + f[["g"]],        # compartido entre ambiente y espacio
+            f[["b"]] + f[["c"]] + f[["e"]],        # tendencia y dbMEM sin ambiente
+            f[["h"]])
+)
+resumen$parte <- factor(resumen$parte, levels = resumen$parte)
+
+ggplot(resumen, aes(valor, "", fill = parte)) +
+  geom_col(position = position_stack(reverse = TRUE), color = "white") +
+  geom_text(aes(label = sprintf("%.0f %%", 100 * valor)),
+            position = position_stack(vjust = 0.5, reverse = TRUE),
+            color = c("white", "white", "black", "black")) +
+  scale_fill_viridis_d() +
+  scale_x_continuous(labels = function(v) paste(100 * v, "%")) +
+  labs(x = "Variación de la comunidad", y = NULL, fill = NULL) +
+  theme(legend.position = "bottom", axis.ticks.y = element_blank())
+
+resumen$valor <- round(resumen$valor, 3)
+resumen
+```
+
+Una de las fracciones originales, `[g]`, es negativa (−0.04). No es un error: los pedazos compartidos se obtienen restando $R^2$ ajustados, y una resta puede dar un poco menos que cero. Se interpreta como cero.
+
+Cómo leer cada pedazo:
+
+| Fracción | Lo que se puede decir | Lo que **no** se puede decir |
+|---|---|---|
+| Ambiente solo | El ambiente medido explica diferencias que no siguen un patrón espacial | Que sea el único efecto del ambiente |
+| Ambiente con estructura espacial | Ambiente y comunidad comparten el mapa | Cuál causa a cuál, o si una tercera variable los mueve a los dos |
+| Espacio solo | Queda estructura espacial que el ambiente medido no explica | Que sea dispersión: puede ser una variable que no se midió |
+| Sin explicar | Ruido, azar de muestreo, escalas más finas que el muestreo | Que no tenga causa |
+
+Solo las fracciones "solas" se pueden probar con permutaciones, con una RDA parcial (sesión 19):
+
+```{r}
+#| label: probar-fracciones
+set.seed(27)
+espacio <- cbind(mite.xy, mem_elegidos)
+p_ambiente <- anova(rda(mite_h, model.matrix(~ ., mite.env)[, -1], espacio))$`Pr(>F)`[1]
+p_espacio  <- anova(rda(mite_h, espacio, model.matrix(~ ., mite.env)[, -1]))$`Pr(>F)`[1]
+c(ambiente_solo = p_ambiente, espacio_solo = p_espacio)
+```
+
+Las dos fracciones tienen respaldo estadístico. La más grande de las explicadas, sin embargo, es la compartida: en esta turbera, el ambiente y el espacio cuentan casi la misma historia, porque el agua cambia del bosque al lago.
+
+::: {.callout-warning}
+## Elegir los vecinos también es una decisión
+
+`dbmem()` usa una sola regla: vecinos hasta la distancia que conecta todos los puntos. Hay otras matrices de pesos, y Bauman et al. (2018b) recomiendan comparar unas pocas **corrigiendo** por haber probado varias. Lo que no se vale es probar muchas y publicar la que dio el $R^2$ más alto. La función `listw.select()` de `adespatial` hace la comparación corregida.
+:::
+
+# MULTISPATI: gradientes que también son mapas
+
+La PCA (sesión 14) busca los ejes con más varianza sin mirar el mapa. MULTISPATI busca ejes que maximizan el producto de **varianza y autocorrelación espacial**. Sirve para explorar, sin variables explicativas.
+
+```{r}
+#| label: multispati
+pca <- dudi.pca(mite_h, scale = FALSE, scannf = FALSE, nf = 2)
+vecinos <- dnearneigh(xy, 0, give.thresh(dist(xy)) + 1e-6)
+ms <- adespatial::multispati(pca, nb2listw(vecinos), scannf = FALSE,
+                             nfposi = 2, nfnega = 0)
+
+# Varianza de cada eje y su I de Moran con los mismos pesos
+moran_eje <- function(eje) moran(eje, nb2listw(vecinos), length(eje), Szero(nb2listw(vecinos)))$I
+varianza <- function(eje) mean((eje - mean(eje))^2)
+ejes_comparados <- cbind(PCA = pca$li[, 1:2], MULTISPATI = ms$li[, 1:2])
+round(rbind(varianza = sapply(ejes_comparados, varianza),
+            moran    = sapply(ejes_comparados, moran_eje)), 3)
+```
+
+```{r}
+#| label: fig-multispati
+#| fig-cap: "Segundo eje de la PCA y de MULTISPATI sobre el mapa."
+#| fig-width: 7
+#| fig-height: 5.5
+segundo <- data.frame(rbind(xy, xy),
+                      valor = c(scale(pca$li[, 2]), scale(ms$li[, 2])),
+                      metodo = rep(c("PCA, eje 2", "MULTISPATI, eje 2"), each = nrow(xy)))
+segundo$metodo <- factor(segundo$metodo, levels = unique(segundo$metodo))
+
+ggplot(segundo, aes(x, y, fill = valor)) +
+  geom_point(shape = 21, size = 3.5) +
+  scale_fill_viridis_c() +
+  coord_equal() +
+  scale_x_continuous(breaks = 0:2) +
+  facet_wrap(~ metodo) +
+  labs(x = "x (m)", y = "y (m)", fill = "Valor z")
+```
+
+El primer eje es casi el mismo en los dos análisis, porque el gradiente principal ya es espacial. En el segundo, MULTISPATI cede un poco de varianza para ganar autocorrelación, y su mapa tiene transiciones más suaves entre vecinos. Al comparar los dos mapas, fíjate en las manchas y no en qué color tienen: el signo de un eje es arbitrario, y aquí salió invertido.
+
+# Taller 6: tu propio tramo del Doubs
+
+Volvemos al río Doubs. En un río, la distancia que importa no es la línea recta sino la que se recorre por el cauce (`das`, en km). Trabajas con 24 de los 29 sitios con peces.
+
+```{r}
+#| label: subconjunto
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]        # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]
+
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 24)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces_h <- decostand(mis_peces[, colSums(mis_peces) > 0], "hellinger")
+mi_agua <- ambiente[as.character(mis_sitios), c("oxy", "bdo", "nit", "har")]
+mi_das <- ambiente[as.character(mis_sitios), "das"]
+```
+
+**Pregunta 1 (predicción).** Antes de calcular nada: el oxígeno y los nitratos cambian a lo largo del río. ¿Cuál de las cuatro fracciones esperas que sea la más grande? ¿Por qué?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Quita la tendencia lineal a lo largo del río, construye los dbMEM con `mi_das`, prueba el modelo global y, solo si es significativo, elige las variables.
+
+```{r}
+#| label: taller-dbmem
+mis_peces_sin <- resid(lm(as.matrix(mis_peces_h) ~ mi_das))
+mis_mem <- as.data.frame(dbmem(mi_das, silent = FALSE))
+ncol(mis_mem)
+
+# Completa: rda() global, anova(), RsquareAdj() y forward.sel()
+```
+
+Si el modelo global no es significativo, o si `forward.sel()` se detiene porque ninguna variable pasa, no es un error tuyo: es un resultado. Dilo así y haz la partición solo con el agua y `mi_das`.
+
+**Pregunta 3 (partición).** Reparte la variación entre `mi_agua`, `mi_das` y tus dbMEM. Reúne las fracciones en las cuatro de la sección 5 y dibújalas.
+
+```{r}
+#| label: taller-particion
+# Completa: varpart(mis_peces_h, mi_agua, data.frame(mi_das), ...)
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Repite la partición con las coordenadas del mapa (`localidades.csv`) en lugar de `das`. ¿Qué fracción cambia más? Explica por qué dos sitios pueden estar cerca en el mapa y lejos para un pez.
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Para tu proyecto, escribe una variable ambiental que **no** mediste y que podría estar escondida en la fracción "espacio solo". ¿Cómo la medirías?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega analizó los mismos ácaros y concluyó: *"El espacio explica por sí solo casi la mitad de la variación de la comunidad (R² = 0.49). Como el espacio representa la dispersión, los ácaros están limitados por dispersión y el ambiente es secundario."*
+
+```{r}
+#| label: analisis-malo
+colega <- rda(mite_sin ~ ., data = mem)      # las 22 variables, sin selección
+round(RsquareAdj(colega)$r.squared, 2)
+
+# El colega no vio esto: la misma cuenta con comunidades revueltas al azar
+set.seed(27)
+round(mean(replicate(50, {
+  revuelta <- mite_sin[sample(nrow(mite_sin)), ]
+  RsquareAdj(rda(revuelta ~ ., data = mem))$r.squared
+})), 2)
+```
+
+**Pregunta 6.** Encuentra al menos tres errores: uno en el número que informa, uno en lo que dejó por fuera del modelo y uno en la interpretación. Explica qué te dice la segunda cuenta. Reescribe la conclusión en dos frases que tú sí firmarías.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Distancia entre sitios (cauce o mapa) | | | |
+| Quitar la tendencia antes de dbMEM | | | |
+| Selección de variables espaciales | | | |
+| Variables ambientales incluidas | | | |
+| Cómo interpreté "espacio solo" | | | |
+
+# Cierre
+
+- dbMEM convierte el mapa en variables explicativas, de escala gruesa a fina.
+- El orden importa: tendencia, prueba global, selección, partición. Y siempre $R^2$ ajustado.
+- La fracción compartida entre ambiente y espacio no se puede asignar a uno solo con estos datos.
+- "Espacio solo" significa "estructura espacial sin explicar". Llamarla dispersión exige otra evidencia.
+- MULTISPATI explora: muestra los gradientes que además forman un mapa coherente.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu partición y responder una pregunta como estas: ¿por qué una fracción puede dar un valor negativo? ¿Qué pasaría con "espacio solo" si hubieras medido la velocidad del agua? ¿Por qué no se prueban directamente las fracciones compartidas?
+:::
+
+**Próxima sesión (28).** Sustentación del proyecto final. Lleva tu bitácora de decisiones completa: es la mejor preparación.
+
+## Referencias {.unnumbered}
+
+- Bauman, D., Drouet, T., Dray, S. y Vleminckx, J. (2018a). Disentangling good from bad practices in the selection of spatial or phylogenetic eigenvectors. *Ecography* 41: 1638–1649. <https://doi.org/10.1111/ecog.03380>
+- Bauman, D., Drouet, T., Fortin, M.-J. y Dray, S. (2018b). Optimizing the choice of a spatial weighting matrix in eigenvector-based methods. *Ecology* 99: 2159–2166. <https://doi.org/10.1002/ecy.2469>
+- Blanchet, F. G., Legendre, P. y Borcard, D. (2008). Forward selection of explanatory variables. *Ecology* 89: 2623–2632. <https://doi.org/10.1890/07-0986.1>
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 7.
+- Dray, S. et al. (2012). Community ecology in the age of multivariate multiscale spatial analysis. *Ecological Monographs* 82: 257–275. <https://doi.org/10.1890/11-1183.1>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 14.
+- Thioulouse, J. et al. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Cap. 12.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

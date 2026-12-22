@@ -1,0 +1,416 @@
+---
+title: "¿Un gradiente o dos? La trampa del arco"
+subtitle: "Sesión 15 · Análisis de correspondencias, efecto arco y DCA"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si los sitios forman un arco en el gráfico de ordenación, ¿el segundo eje es un gradiente ecológico o un artefacto del método?
+
+**Al terminar podrás:**
+
+1. Explicar qué distancia conserva el análisis de correspondencias (CA) y por qué da mucho peso a las especies raras.
+2. Calcular un CA con `vegan` y `ade4` e interpretar juntos los sitios y las especies.
+3. Reconocer el efecto arco, usar la DCA solo para medir la longitud del gradiente y defender esa decisión.
+
+**Lecturas.** Principal: NEwR (2018) 5.4. Apoyo: L&L (2012) 9.2; Thioulouse et al. (2018) 6.2.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con un gradiente inventado, 30 min · CA del Doubs, 35 min · Longitud del gradiente, 15 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(vegan)     # cca, decorana
+library(ade4)      # dudi.coa
+library(ggplot2)
+library(ggrepel)   # etiquetas que no se enciman
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 14 ordenamos los sitios por su ambiente, y las variables cambiaban de forma aproximadamente lineal. Las especies no se comportan así. Una trucha no aumenta sin límite cuando el agua se enfría: tiene un **óptimo**, y es menos abundante a ambos lados. Esa respuesta en forma de campana se llama unimodal.
+
+El CA se diseñó para tablas de conteos o abundancias y funciona bien con especies que se reemplazan a lo largo de un gradiente. Pero tiene una trampa: cuando el gradiente es largo, dibuja una curva donde hay una línea recta.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Imagina una ladera con **un solo** gradiente, la altitud, y doce parcelas ordenadas de abajo hacia arriba. Las especies se van reemplazando y las parcelas de los extremos no comparten ninguna. Si un método las ubica en un plano de dos ejes, ¿qué forma esperas ver?
+
+> Mi predicción:
+:::
+
+# Intuición con un gradiente inventado
+
+Construimos esa ladera. Hay doce sitios y dieciséis especies, cada una con su óptimo en un punto distinto del gradiente. Nada más influye en ellas, así que sabemos la respuesta correcta: **un gradiente**.
+
+```{r}
+#| label: fig-ladera
+#| fig-cap: "Dieciséis especies con respuesta unimodal a un único gradiente."
+#| fig-width: 8
+#| fig-height: 3.5
+posicion <- 1:12                    # posición de cada sitio en la ladera
+optimo   <- 0.9 * (1:16) - 0.8      # óptimo de cada especie
+ladera <- outer(posicion, optimo, function(x, u) round(10 * exp(-(x - u)^2 / 2)))
+dimnames(ladera) <- list(paste0("s", 1:12), paste0("sp", 1:16))
+
+larga <- data.frame(sitio = rep(posicion, 16),
+                    especie = rep(1:16, each = 12),
+                    abundancia = as.vector(ladera))
+ggplot(larga, aes(sitio, abundancia, colour = especie, group = especie)) +
+  geom_line() +
+  scale_colour_viridis_c(name = "Especie") +
+  scale_x_continuous(breaks = 1:12) +
+  labs(x = "Posición en el gradiente", y = "Abundancia")
+```
+
+Ahora le pedimos a dos métodos que recuperen el gradiente sin decirles que existe:
+
+```{r}
+#| label: fig-arco
+#| fig-cap: "El mismo gradiente visto por el CA y por un PCA sobre abundancias crudas."
+#| fig-width: 9
+#| fig-height: 4.5
+ca_ladera  <- cca(ladera)
+pca_ladera <- prcomp(ladera)
+
+dos <- rbind(
+  data.frame(metodo = "CA", posicion,
+             scale(scores(ca_ladera, display = "sites", choices = 1:2))),
+  data.frame(metodo = "PCA sin transformar", posicion,
+             setNames(data.frame(scale(pca_ladera$x[, 1:2])), c("CA1", "CA2")))
+)
+ggplot(dos, aes(CA1, CA2)) +
+  geom_path(colour = "grey70") +
+  geom_point(aes(colour = posicion), size = 3) +
+  geom_text_repel(aes(label = posicion)) +
+  facet_wrap(~metodo) +
+  scale_colour_viridis_c(name = "Posición") +
+  labs(x = "Eje 1 (estandarizado)", y = "Eje 2 (estandarizado)")
+```
+
+En el CA aparece un **arco**: el primer eje ordena bien los sitios del 1 al 12, pero el segundo separa los extremos del centro. En el PCA es peor: los extremos se doblan hacia adentro (la **herradura**) y el primer eje ya no respeta el orden, porque la distancia Euclidiana cuenta los dobles ceros como semejanza (sesión 10).
+
+```{r}
+#| label: arco-artefacto
+s_ladera <- scores(ca_ladera, display = "sites", choices = 1:2)
+round(100 * ca_ladera$CA$eig / ca_ladera$tot.chi, 1)[1:2]
+
+# ¿Qué tanto del eje 2 es una función cuadrática del eje 1?
+round(summary(lm(s_ladera[, 2] ~ poly(s_ladera[, 1], 2)))$r.squared, 3)
+```
+
+El segundo eje "explica" el 25 % de la inercia y, sin embargo, **no hay un segundo gradiente**: es casi por completo una curva del primero. Ocurre porque la distancia tiene un techo. Una vez que dos sitios no comparten especies, el método no puede decir si están lejos o lejísimos, y dobla la línea para acomodarlos.
+
+# Los peces del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+# El sitio 8 no tiene peces: se retira de ambas tablas, como en la sesión 10.
+peces <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+dim(peces)
+```
+
+## Qué hace el CA
+
+El CA compara **perfiles**, es decir, la composición relativa de cada sitio, con la distancia de ji cuadrado. Esa distancia ignora los dobles ceros, lo que es bueno para especies. También divide por la abundancia total de cada especie, así que una diferencia en una especie rara pesa más que la misma diferencia en una común.
+
+```{r}
+#| label: ca
+ca <- cca(peces)
+round(ca$CA$eig, 3)[1:4]
+round(100 * ca$CA$eig / ca$tot.chi, 1)[1:4]
+
+# ade4 da los mismos valores propios
+coa <- dudi.coa(peces, scannf = FALSE, nf = 2)
+round(coa$eig, 3)[1:4]
+```
+
+En un CA los valores propios van de 0 a 1. Un valor como 0.60 indica un reemplazo de especies fuerte a lo largo del primer eje, que reúne el 51.5 % de la inercia.
+
+## Sitios y especies en los mismos ejes
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+El sitio 1 solo tiene trucha (`Satr`). El CA puede dibujar cada sitio en el **promedio ponderado** de las posiciones de sus especies. ¿Dónde caerá el sitio 1 con respecto a la trucha?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-ca
+#| fig-cap: "CA de los peces del Doubs (escalamiento 1: cada sitio está en el promedio de sus especies). Los dos paneles comparten los mismos ejes."
+#| fig-width: 9
+#| fig-height: 7
+sit <- data.frame(scores(ca, display = "sites",   scaling = 1))
+esp <- data.frame(scores(ca, display = "species", scaling = 1))
+sit$km <- ambiente$das
+
+pct <- 100 * ca$CA$eig / ca$tot.chi
+ambos <- rbind(
+  data.frame(sit[, 1:2], nombre = rownames(sit), panel = "Sitios",   km = sit$km),
+  data.frame(esp[, 1:2], nombre = rownames(esp), panel = "Especies", km = NA)
+)
+ambos$panel <- factor(ambos$panel, levels = c("Sitios", "Especies"))
+
+ggplot(ambos, aes(CA1, CA2)) +
+  geom_hline(yintercept = 0, linetype = 3) +
+  geom_vline(xintercept = 0, linetype = 3) +
+  geom_point(aes(colour = km), size = 2) +
+  geom_text_repel(aes(label = nombre), size = 3, max.overlaps = Inf,
+                  segment.colour = "grey70") +
+  facet_wrap(~panel) +
+  scale_colour_viridis_c(name = "km desde\nla fuente", na.value = "firebrick") +
+  coord_equal() +
+  labs(x = sprintf("Eje 1 (%.1f %%)", pct[1]), y = sprintf("Eje 2 (%.1f %%)", pct[2]))
+```
+
+```{r}
+#| label: baricentro
+rbind(sitio_1 = sit["1", 1:2], trucha = esp["Satr", ])
+```
+
+El sitio 1 cae exactamente sobre la trucha. En este escalamiento, un sitio está cerca de las especies que más pesan en él. Si lo que interesa es comparar especies, se usa el escalamiento 2, en el que cada especie está en el promedio de sus sitios.
+
+El primer eje sigue el río: de la cabecera, con trucha (`Satr`), a la parte baja, con brema (`Abbr`) y pez gato (`Icme`). ¿Y el segundo?
+
+## ¿El segundo eje es un arco?
+
+Antes de culpar al método, hay que comprobarlo. Usamos la misma cuenta que en la ladera y, además, miramos qué especies construyen el eje.
+
+```{r}
+#| label: comprobar-arco
+round(summary(lm(CA2 ~ poly(CA1, 2), data = sit))$r.squared, 2)
+
+# Contribución de cada especie al eje 2 (en %)
+peso <- colSums(peces) / sum(peces)
+v2 <- scores(ca, display = "species", scaling = 1)[, 2]
+contribucion <- 100 * peso * v2^2 / sum(peso * v2^2)
+round(sort(contribucion, decreasing = TRUE), 1)[1:5]
+```
+
+En la ladera, casi todo el segundo eje era una curva del primero. En el Doubs, esa curva explica apenas el 7 %. Aquí el segundo eje lo construyen sobre todo tres especies: el blageon (`Teso`), el tímalo (`Thth`) y el cavilat (`Cogo`), que solo aparecen entre los sitios 11 y 18.
+
+```{r}
+#| label: tres-especies
+t(peces[as.character(9:20), c("Teso", "Thth", "Cogo")])
+```
+
+Es un tramo con una fauna propia. No toda curva es un artefacto ni todo segundo eje es un gradiente: **se comprueba volviendo a los datos**.
+
+# ¿Qué tan largo es el gradiente?
+
+El análisis de correspondencias "sin tendencia" (DCA) nació para enderezar el arco. Corta el primer eje en segmentos y, en cada uno, resta la media del segundo eje.
+
+```{r}
+#| label: dca
+dca <- decorana(peces)
+dca
+```
+
+La fila `Axis lengths` da la longitud del gradiente en unidades de desviación estándar (DE) de recambio de especies. Con 4 DE, los dos extremos casi no comparten especies. El primer eje del Doubs mide 3.9 DE: es un gradiente largo.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+El número de segmentos (26 por defecto) es arbitrario. Si lo cambiamos, ¿cambiará la longitud del eje 1? ¿Y la del eje 2?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: segmentos
+longitud <- function(k) {
+  s <- scores(decorana(peces, mk = k), display = "sites", choices = 1:2)
+  apply(s, 2, function(v) diff(range(v)))
+}
+segmentos <- c(10, 20, 26, 40)
+tabla <- t(sapply(segmentos, longitud))
+rownames(tabla) <- paste(segmentos, "segmentos")
+round(tabla, 2)
+```
+
+La longitud del primer eje no se mueve. La del segundo pasa de 2.4 a menos de 1.5 según un número que nadie justifica en un artículo.
+
+::: {.callout-warning}
+## Para qué sí y para qué no usar la DCA
+
+NEwR (5.4.4) y L&L (9.2) desaconsejan la DCA como método de ordenación: el segundo eje depende de los segmentos y borra la curva sin preguntar si era real. Sí sirve para medir la **longitud del primer eje**. Más de 4 DE indica que algunas especies tienen respuesta unimodal a lo largo de él.
+
+Un gradiente largo tampoco obliga a usar CA. Un PCA sobre datos transformados con Hellinger también es una buena opción, y lo veremos en la sesión 16.
+:::
+
+# Taller: tu propio tramo del río
+
+Cada estudiante trabaja con 20 de los 29 sitios con peces. Es el mismo tramo de la sesión 14.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 20)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]   # quita especies ausentes en tu tramo
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+dim(mis_peces)
+```
+
+**Pregunta 1 (predicción).** Cuenta cuántos sitios del tramo 11 a 18 te tocaron. ¿Esperas que `Teso`, `Thth` y `Cogo` sigan construyendo tu segundo eje? Escríbelo antes de calcular.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Haz el CA de `mis_peces`, dibuja sitios y especies en el escalamiento 1 y calcula la contribución de cada especie al eje 2.
+
+```{r}
+#| label: taller-ca
+mi_ca <- cca(mis_peces)
+
+# Completa: porcentajes, gráfico y contribuciones al eje 2.
+```
+
+**Pregunta 3 (¿arco o gradiente?).** Decide si tu segundo eje es un artefacto o una señal ecológica. Usa dos evidencias: la regresión cuadrática y las abundancias reales de las especies que más contribuyen.
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Quita las tres especies que aparecen en menos sitios de tu tramo (si hay empate, decide tú y anótalo en la bitácora) y repite el CA. ¿Qué cambia más, el primer eje o el segundo?
+
+```{r}
+#| label: taller-sensibilidad
+frecuencia <- colSums(mis_peces > 0)
+sort(frecuencia)[1:6]
+
+# Repite aquí el CA sin tus tres especies menos frecuentes.
+# Comprueba antes que ningún sitio quede sin especies.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Piensa en el gradiente principal de tu zona de estudio (altitud, humedad, edad del bosque, posición en la ladera). ¿Es corto o largo en términos de recambio de especies? Nombra una especie que esté en un extremo y falte en el otro, y di si esperarías un arco.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Una colega agregó a la tabla una especie de la que se registraron tres individuos en un solo sitio, el 23. Hizo el CA y escribió: *"El segundo eje, con más de un quinto de la inercia, revela un segundo gradiente ambiental importante, que separa el sitio 23 del resto del río."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "CA de la colega (no lo uses como modelo)."
+#| fig-width: 7
+#| fig-height: 5
+peces_colega <- cbind(peces, Nueva = 0)
+peces_colega["23", "Nueva"] <- 3
+
+ca_colega <- cca(peces_colega)
+round(100 * ca_colega$CA$eig / ca_colega$tot.chi, 1)[1:3]
+
+sit_colega <- data.frame(scores(ca_colega, display = "sites", scaling = 1))
+ggplot(sit_colega, aes(CA1, CA2)) +
+  geom_point(size = 2, colour = "grey30") +
+  geom_text_repel(aes(label = rownames(sit_colega)), size = 3, max.overlaps = Inf) +
+  labs(x = "Eje 1", y = "Eje 2")
+```
+
+**Pregunta 6.** Explica en dos o tres frases qué propiedad del CA produce este resultado y por qué la conclusión no se sostiene. Corrige el análisis de la forma que tú elegirías y di qué se pierde con tu corrección. ¿Qué tendría que pasar en el campo para que el "segundo gradiente" sí fuera creíble?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Sitios sin especies | Retirar el sitio 8 | | |
+| Especies raras (retirarlas o no, y cuáles) | | | |
+| Escalamiento (1 o 2) | | | |
+| Segundo eje: ¿lo interpreto? | | | |
+| Uso de la DCA | | | |
+
+# Cierre
+
+- El CA conserva la distancia de ji cuadrado: ignora los dobles ceros, compara composición relativa y da mucho peso a las especies raras.
+- En un gradiente largo, el segundo eje puede ser solo una curva del primero. Eso es el efecto arco.
+- Un arco se comprueba, no se supone. En el Doubs, el segundo eje refleja un tramo con especies propias.
+- La DCA sirve para medir la longitud del gradiente. No conviene interpretar su segundo eje.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu CA y responder una pregunta como estas: ¿qué le pasaría a tu gráfico si multiplicaras por diez todas las abundancias de un sitio? ¿Por qué el sitio 1 cae justo sobre la trucha? ¿Qué especie de tu tramo, si la quitas, cambia más el segundo eje?
+:::
+
+**Próxima sesión (16).** PCA centrado y análisis de coordenadas principales (PCoA) sobre especies, con Hellinger y Bray-Curtis.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Sección 5.4.
+- Hill, M. O. y Gauch, H. G. (1980). Detrended correspondence analysis: an improved ordination technique. *Vegetatio* 42: 47–58.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 9.2.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Sección 6.2. <https://doi.org/10.1007/978-1-4939-8850-1>
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

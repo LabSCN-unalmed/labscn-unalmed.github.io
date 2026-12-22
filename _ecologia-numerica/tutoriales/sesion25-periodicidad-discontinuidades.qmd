@@ -1,0 +1,530 @@
+---
+title: "¿Cada cuánto vuelve la lluvia y cuándo cambió el río?"
+subtitle: "Sesión 25 · Periodicidad y discontinuidades: periodograma, espectro y agrupamiento secuencial"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿El caudal de un río de Manizales tiene un ritmo? ¿Hubo un momento en que el sistema cambió?
+
+**Al terminar podrás:**
+
+1. Construir un periodograma y decir qué periodos se pueden ver con tu serie y cuáles no.
+2. Distinguir un ciclo de una tendencia y de la simple memoria de la serie.
+3. Dividir una serie multivariada en etapas con agrupamiento secuencial y justificar cuántas.
+
+**Lecturas.** Principal: Legendre y Gauthier (2014), *Proceedings of the Royal Society B* 281: 20132728. Apoyo: L&L (2012) 12.4 a 12.6; NEwR (2018) 4.14.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con dos ondas, 25 min · Periodograma, 30 min · Discontinuidades, 25 min · Taller, 25 min · Cierre, 5 min.
+
+**Entrega de hoy.** Avance del proyecto.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)      # gráficos
+library(vegan)        # modelo de la vara quebrada
+library(adespatial)   # agrupamiento con restricción de contigüidad
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tu** fuente de agua y **tu** ventana de meses en la sección 7, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+El acueducto de Manizales toma agua de dos cuencas, Chinchiná y Río Blanco. Quien maneja el bosque que las protege necesita responder dos preguntas distintas:
+
+- **¿Cada cuánto?** Si el caudal sube y baja con un ritmo fijo, se puede planear. Es una pregunta de **periodicidad**.
+- **¿Desde cuándo?** Si el sistema pasó de una etapa seca a una húmeda, interesa la fecha del cambio. Es una pregunta de **discontinuidad**.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+¿Cuántas temporadas de lluvia al año hay en la región cafetera? Según eso, ¿cada cuántos días esperas un máximo de caudal?
+
+> Mi predicción:
+:::
+
+# Intuición con dos ondas
+
+## Buscar un ritmo es ajustar ondas
+
+Fabriquemos 48 meses de una serie con dos ritmos conocidos, uno de 12 meses y otro más débil de 6, y un poco de azar.
+
+```{r}
+#| label: fig-juguete
+#| fig-cap: "Serie de juguete: dos ondas y azar."
+#| fig-width: 8
+#| fig-height: 3
+set.seed(25)
+mes <- 1:48
+juguete <- 3 * sin(2 * pi * mes / 12) + 1.5 * sin(2 * pi * mes / 6) + rnorm(48)
+
+ggplot(data.frame(mes, juguete), aes(mes, juguete)) +
+  geom_line(color = "#31688E") + geom_point(size = 1) +
+  scale_x_continuous(breaks = seq(0, 48, 6)) +
+  labs(x = "Mes", y = "Valor")
+```
+
+Para saber si hay un ritmo de periodo $T$, ajustamos a la serie una onda de ese periodo y miramos **qué fracción de la varianza explica** (un $R^2$, como en la sesión 6). La onda se escribe con un seno y un coseno para que pueda empezar en cualquier momento. Si repetimos la cuenta para muchos periodos y graficamos, tenemos un **periodograma**.
+
+```{r}
+#| label: funcion-periodograma
+periodograma <- function(y, periodos = length(y) / (1:(length(y) %/% 2 - 1))) {
+  tiempo <- seq_along(y)
+  r2 <- sapply(periodos, function(periodo) {
+    onda <- lm(y ~ cos(2 * pi * tiempo / periodo) + sin(2 * pi * tiempo / periodo))
+    summary(onda)$r.squared
+  })
+  data.frame(periodo = periodos, r2 = r2)
+}
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿En qué periodos aparecerán los picos y cuál será más alto?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-juguete-periodograma
+#| fig-cap: "Periodograma de la serie de juguete. El eje horizontal es logarítmico."
+#| fig-width: 8
+#| fig-height: 3
+ggplot(periodograma(juguete), aes(periodo, r2)) +
+  geom_segment(aes(xend = periodo, yend = 0), color = "#31688E") +
+  geom_point(color = "#31688E") +
+  scale_x_log10(breaks = c(2, 3, 4, 6, 12, 24, 48)) +
+  labs(x = "Periodo (meses)", y = expression(R^2))
+```
+
+El periodograma recupera los dos ritmos que pusimos, en 12 y en 6 meses, y el orden de importancia.
+
+## La ventana de observación
+
+Una serie solo deja ver algunos periodos (L&L 2012, sección 12.0):
+
+| Límite | Valor | Por qué |
+|---|---|---|
+| Periodo más corto | 2 intervalos de muestreo | Un ciclo necesita al menos un punto arriba y otro abajo |
+| Periodo más largo con sustento | La mitad de la serie ($n/2$) | Hay que verlo repetirse al menos una vez |
+
+Un "ciclo" tan largo como la serie completa no se ha repetido nunca. Con los datos en la mano no se distingue de una tendencia.
+
+# El agua de Manizales
+
+Los datos son la oferta hídrica diaria (L/s) de nueve fuentes, de febrero de 2016 a agosto de 2018. El archivo tiene una fila por fuente y mes, y una columna por día.
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+archivo <- "OFERTA_H_DRICA_CUENCAS_MANIZALES_-_TABULADA.csv"
+local <- file.path("bases_datos", archivo)
+ancho <- read.csv(if (file.exists(local)) local else paste0(url_base, archivo))
+names(ancho)[1:5] <- c("orden", "anio", "mes", "cuenca", "fuente")   # sin tildes ni eñes
+
+# De ancho a largo: un renglón por fuente y día
+dias <- as.matrix(ancho[, paste0("Dia_", 1:31)])
+largo <- data.frame(
+  fuente = rep(ancho$fuente, times = 31),
+  fecha  = as.Date(sprintf("%d-%02d-%02d", rep(ancho$anio, 31), rep(ancho$mes, 31),
+                           rep(1:31, each = nrow(ancho))), optional = TRUE),
+  caudal = as.vector(dias)
+)
+largo <- largo[!is.na(largo$fecha), ]                    # quita fechas como 30 de febrero
+largo <- largo[largo$fecha <= as.Date("2018-08-14"), ]   # último día con datos
+largo <- largo[order(largo$fuente, largo$fecha), ]
+
+tapply(is.na(largo$caudal), largo$fuente, sum)           # días sin dato por fuente
+```
+
+A Romerales le faltan 15 días de abril de 2018, repartidos en dos tramos. El periodograma necesita una serie sin huecos, así que los llenamos con una línea recta entre los días vecinos y lo anotamos en la bitácora.
+
+```{r}
+#| label: matriz
+rellenar <- function(y) approx(seq_along(y)[!is.na(y)], y[!is.na(y)], seq_along(y))$y
+
+agua <- sapply(split(largo$caudal, largo$fuente), rellenar)   # días × fuentes
+fechas <- sort(unique(largo$fecha))
+dim(agua)
+```
+
+```{r}
+#| label: fig-chinchina
+#| fig-cap: "Caudal diario del río Chinchiná en escala logarítmica."
+#| fig-width: 9
+#| fig-height: 3.5
+chinchina <- data.frame(fecha = fechas, caudal = agua[, "CHINCHINA"])
+
+ggplot(chinchina, aes(fecha, caudal)) +
+  geom_line(color = "#31688E") +
+  scale_y_log10() +
+  scale_x_date(date_breaks = "3 months", date_labels = "%m/%Y") +
+  labs(x = NULL, y = "Caudal (L/s)")
+```
+
+Usamos logaritmos porque el caudal tiene crecidas muy grandes (sesión 4). Sin ellos, dos o tres días de creciente mandarían en todo el análisis.
+
+# ¿Cada cuánto? El periodograma
+
+## Primero, quitar la tendencia
+
+```{r}
+#| label: sin-tendencia
+dia <- seq_along(fechas)
+y <- log10(chinchina$caudal)
+tendencia <- lm(y ~ dia)
+y_sin <- resid(tendencia)
+
+round(summary(tendencia)$r.squared, 2)
+```
+
+La recta explica casi la mitad de la varianza: la serie empieza al final de El Niño de 2015-2016, con el río muy bajo, y termina con más agua. Dos años y medio no alcanzan para llamar a eso un cambio de largo plazo, pero sí hay que quitarlo antes de buscar ciclos.
+
+```{r}
+#| label: fig-periodograma
+#| fig-cap: "Periodograma del caudal sin tendencia. Gris: periodos más largos que la mitad de la serie."
+#| fig-width: 8.5
+#| fig-height: 4
+n <- length(y_sin)
+periodos <- n / (1:40)                       # de 926 a unos 23 días
+espectro <- periodograma(y_sin, periodos)
+
+ggplot(espectro, aes(periodo, r2)) +
+  annotate("rect", xmin = n / 2, xmax = Inf, ymin = 0, ymax = Inf, fill = "grey85") +
+  geom_segment(aes(xend = periodo, yend = 0), color = "#31688E") +
+  geom_point(color = "#31688E") +
+  scale_x_log10(breaks = c(30, 60, 90, 185, 365, 926)) +
+  labs(x = "Periodo (días)", y = expression(R^2))
+
+head(espectro[order(-espectro$r2), ], 3)
+```
+
+El pico está en 185 días, unos **seis meses**, y explica cerca del 30 % de la varianza. Coincide con las dos temporadas de lluvia al año de la región andina (alrededor de abril-mayo y de octubre-noviembre).
+
+## ¿Es un ritmo o es memoria?
+
+::: {.callout-warning}
+## No permutes los días
+
+En la sesión 5 aprendimos a probar hipótesis revolviendo los datos. Aquí no sirve: revolver los días destruye también la memoria del río, y contra ese azar tan pobre **cualquier** serie autocorrelacionada parece tener ciclos. La comparación justa es con series que tengan la misma memoria pero ningún ritmo.
+:::
+
+```{r}
+#| label: fig-prueba-espectro
+#| fig-cap: "Periodograma observado contra el 95 % de 200 series con la misma memoria y sin ritmo (línea) y contra el 95 % de días revueltos (punteada)."
+#| fig-width: 8.5
+#| fig-height: 4
+r1 <- acf(y_sin, plot = FALSE)$acf[2]
+
+set.seed(25)
+con_memoria <- replicate(200, periodograma(as.numeric(arima.sim(list(ar = r1), n)), periodos)$r2)
+revueltos   <- replicate(200, periodograma(sample(y_sin), periodos)$r2)
+espectro$limite_memoria <- apply(con_memoria, 1, quantile, 0.95)
+espectro$limite_revuelto <- apply(revueltos, 1, quantile, 0.95)
+
+ggplot(espectro, aes(periodo, r2)) +
+  geom_segment(aes(xend = periodo, yend = 0), color = "#31688E") +
+  geom_point(color = "#31688E") +
+  geom_line(aes(y = limite_memoria), color = "firebrick") +
+  geom_line(aes(y = limite_revuelto), color = "firebrick", linetype = "dashed") +
+  scale_x_log10(breaks = c(30, 60, 90, 185, 365, 926)) +
+  labs(x = "Periodo (días)", y = expression(R^2))
+
+round(r1, 2)
+sum(espectro$r2 > espectro$limite_revuelto)   # picos "significativos" si revuelves
+sum(espectro$r2 > espectro$limite_memoria)    # picos que superan a la memoria
+```
+
+Contra días revueltos, muchos periodos parecen ciclos. Contra series con memoria quedan tres, y el de seis meses sobresale con claridad. Los otros dos merecen cautela: el de 926 días está fuera de la ventana de observación, y el modelo de memoria que usamos solo mira un día atrás, así que se queda corto con los periodos largos. Además, al mirar 40 periodos a la vez es de esperar que alguno pase el límite del 95 % por azar. El argumento a favor de los seis meses es la prueba **más** el conocimiento del régimen de lluvias.
+
+## El espectro: un periodograma suavizado
+
+El periodograma salta mucho de un periodo al siguiente. El **espectro** promedia periodos vecinos: se pierde detalle y se gana estabilidad. Lo aplicamos al ONI de la sesión pasada, que tiene 66 años y sí permite buscar ciclos de varios años.
+
+```{r}
+#| label: fig-espectro-oni
+#| fig-cap: "Espectro del índice ONI, 1950 a 2016, con dos suavizados."
+#| fig-width: 8.5
+#| fig-height: 3.5
+archivo_enso <- file.path("bases_datos", "ENSO.xlsx")
+if (!file.exists(archivo_enso)) {
+  archivo_enso <- file.path(tempdir(), "ENSO.xlsx")
+  download.file(paste0(url_base, "ENSO.xlsx"), archivo_enso, mode = "wb")
+}
+enso <- readxl::read_excel(archivo_enso)
+oni <- as.numeric(na.omit(as.numeric(t(as.matrix(enso[, -1])))))
+
+espectro_oni <- function(ancho, nombre) {
+  s <- spec.pgram(oni, spans = ancho, taper = 0.1, plot = FALSE)
+  data.frame(anios = 1 / s$freq / 12, densidad = s$spec, suavizado = nombre)
+}
+oni_espectros <- rbind(espectro_oni(NULL, "Sin suavizar"),
+                       espectro_oni(c(5, 5), "Suavizado"))
+
+ggplot(subset(oni_espectros, anios > 1 & anios < 33), aes(anios, densidad)) +
+  geom_line(color = "#31688E") +
+  scale_x_log10(breaks = c(1, 2, 3, 4, 5, 7, 10, 20)) +
+  facet_wrap(~ suavizado) +
+  labs(x = "Periodo (años)", y = "Densidad espectral")
+```
+
+El Niño no tiene un periodo fijo: el espectro muestra una loma ancha entre unos 3 y 6 años, no una aguja. Compárala con el pico de seis meses del río, que obedece a algo mucho más regular: el paso del sol y de la zona de convergencia intertropical.
+
+# ¿Desde cuándo? Agrupamiento secuencial
+
+Ahora usamos las nueve fuentes a la vez. Resumimos por mes para no agrupar crecidas de un día, y estandarizamos para que las fuentes grandes no pesen más que las pequeñas (sesión 4).
+
+```{r}
+#| label: matriz-mensual
+mes_texto <- format(fechas, "%Y-%m")
+mensual <- apply(log10(agua), 2, function(columna) tapply(columna, mes_texto, mean))
+mensual_z <- scale(mensual)
+d_meses <- dist(mensual_z)
+dim(mensual_z)
+```
+
+Un agrupamiento común (sesión 12) junta meses parecidos **estén donde estén**. El agrupamiento secuencial agrega una regla: un mes solo puede unirse con sus vecinos en el tiempo. Los grupos resultantes son **etapas**, y sus fronteras son las discontinuidades.
+
+```{r}
+#| label: fig-grupos
+#| fig-cap: "Cuatro grupos con y sin restricción de contigüidad. Cada cuadro es un mes."
+#| fig-width: 9
+#| fig-height: 3
+libre      <- hclust(d_meses, method = "ward.D2")
+secuencial <- constr.hclust(d_meses, method = "ward.D2", chron = TRUE)
+
+meses <- rownames(mensual_z)
+comparacion <- data.frame(
+  mes = rep(as.Date(paste0(meses, "-01")), 2),
+  metodo = rep(c("Sin restricción", "Secuencial"), each = length(meses)),
+  grupo = factor(c(cutree(libre, 4), cutree(secuencial, 4)))
+)
+
+ggplot(comparacion, aes(mes, metodo, fill = grupo)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_d() +
+  scale_x_date(date_breaks = "3 months", date_labels = "%m/%Y") +
+  labs(x = NULL, y = NULL, fill = "Grupo")
+```
+
+Los dos análisis responden preguntas distintas. El libre dice **qué tipo de mes** es cada uno y sus colores se repiten, porque las temporadas se repiten. El secuencial dice **en qué etapa** estamos.
+
+## ¿Cuántas etapas?
+
+Siempre se puede cortar más. Comparamos cuánta varianza gana cada corte nuevo con lo que ganaría una vara partida al azar, el modelo de la vara quebrada que usa NEwR en 4.14.
+
+```{r}
+#| label: fig-numero-etapas
+#| fig-cap: "Varianza que gana cada corte (puntos) contra la vara quebrada (línea roja)."
+#| fig-width: 7
+#| fig-height: 3.5
+ss_dentro <- function(grupos) {
+  sum(sapply(split(as.data.frame(mensual_z), grupos),
+             function(g) sum(scale(g, scale = FALSE)^2)))
+}
+
+k <- 1:10
+ss <- sapply(k, function(i) ss_dentro(cutree(secuencial, i)))
+total <- ss_dentro(rep(1, nrow(mensual_z)))
+cortes <- data.frame(etapas = 2:10,
+                     ganancia = -diff(ss) / total,
+                     vara = bstick(nrow(mensual_z) - 1, tot.var = 1)[1:9])
+
+ggplot(cortes, aes(etapas)) +
+  geom_line(aes(y = ganancia), color = "#31688E") +
+  geom_point(aes(y = ganancia), color = "#31688E", size = 2) +
+  geom_line(aes(y = vara), color = "firebrick") +
+  scale_x_continuous(breaks = 2:10) +
+  labs(x = "Número de etapas", y = "Fracción de varianza ganada")
+
+round(cortes, 3)
+```
+
+El primer corte, entre septiembre y octubre de 2016, gana mucho más que cualquier otro (37 % de la varianza): separa los meses secos del final de El Niño de todo lo que vino después. El segundo corte, solo, no supera a la vara, pero los tres siguientes sí, por poco. Hay entonces dos respuestas defendibles: **dos etapas** si interesa solo el cambio más fuerte, o **seis** si se aceptan todos los cortes hasta que la ganancia cae bajo la vara. Dibujemos las seis.
+
+```{r}
+#| label: fig-etapas
+#| fig-cap: "Promedio estandarizado de las nueve fuentes, con las seis etapas del agrupamiento secuencial."
+#| fig-width: 9
+#| fig-height: 4
+etapas <- data.frame(mes = as.Date(paste0(meses, "-01")),
+                     indice = rowMeans(mensual_z),
+                     etapa = factor(cutree(secuencial, 6)))
+
+ggplot(etapas, aes(mes, indice)) +
+  geom_line(color = "grey60") +
+  geom_point(aes(color = etapa), size = 3) +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  scale_color_viridis_d(end = 0.95) +
+  scale_x_date(date_breaks = "3 months", date_labels = "%m/%Y") +
+  labs(x = NULL, y = "Caudal estandarizado", color = "Etapa")
+```
+
+Después de octubre de 2016, varias fronteras siguen las temporadas: la etapa de julio a septiembre de 2017, por ejemplo, es el tiempo seco de mitad de año. El agrupamiento secuencial no sabe de estaciones, y conviene no llamar "cambio del sistema" a algo que vuelve cada año.
+
+::: {.callout-caution}
+## Una frontera no es una causa
+
+El método siempre devuelve fronteras, aunque la serie cambie poco a poco. Que un corte coincida con el final de El Niño es una hipótesis razonable, no una demostración: solo tenemos un evento.
+:::
+
+# Taller: tu fuente y tu ventana
+
+Tu documento elige una fuente (distinta de Chinchiná) y un tramo de 24 meses.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mi_fuente <- sample(setdiff(colnames(agua), "CHINCHINA"), 1)
+mi_primer_mes <- sample(1:7, 1)
+mis_meses <- meses[mi_primer_mes:(mi_primer_mes + 23)]
+
+mis_filas <- mes_texto %in% mis_meses
+mi_y <- log10(agua[mis_filas, mi_fuente])
+mis_meses_z <- mensual_z[mis_meses, ]
+
+mi_fuente
+c(desde = mis_meses[1], hasta = mis_meses[24], dias = sum(mis_filas))
+```
+
+**Pregunta 1 (predicción).** Antes de calcular nada: ¿tu fuente tendrá el pico de seis meses? ¿Cuál es el periodo más largo del que podrías hablar con tus 24 meses?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Quita la tendencia de `mi_y`, calcula el periodograma y encuentra el periodo con mayor $R^2$ dentro de la ventana de observación.
+
+```{r}
+#| label: taller-periodograma
+mi_dia <- seq_along(mi_y)
+mi_y_sin <- resid(lm(mi_y ~ mi_dia))
+
+# Completa: periodograma(mi_y_sin, length(mi_y_sin) / (1:30)) y grafícalo.
+```
+
+**Pregunta 3 (comparación).** Compara tu pico con el límite de series con la misma memoria (sección 5.2). ¿Se sostiene? Si tu fuente no muestra el ritmo de seis meses, propón una razón que tenga que ver con la cuenca o con la forma en que se midió el dato.
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Divide `mis_meses_z` en etapas con `constr.hclust()`. Después repite usando solo cinco de las nueve fuentes, las que tú elijas. ¿Qué fronteras se mantienen y cuáles se mueven? ¿En cuáles confías más?
+
+```{r}
+#| label: taller-etapas
+mi_secuencial <- constr.hclust(dist(mis_meses_z), method = "ward.D2", chron = TRUE)
+split(mis_meses, cutree(mi_secuencial, 3))
+
+# Repite con mis_meses_z[, c(...)] y compara las fronteras.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Busca en tus recuerdos, en la prensa o con alguien de la región un hecho que coincida con una de tus fronteras (una sequía, una creciente, un derrumbe, una obra en la bocatoma). ¿Qué dato adicional necesitarías para sostener que ese hecho causó el cambio?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega analizó el río Chinchiná y concluyó: *"El ciclo más fuerte del río dura 926 días, unos dos años y medio, lo que confirma el control de El Niño. Todos los picos por encima de la línea son significativos."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Periodograma del colega (no lo uses como modelo)."
+#| fig-width: 8
+#| fig-height: 3.5
+colega <- periodograma(log10(agua[, "CHINCHINA"]), periodos)
+
+ggplot(colega, aes(periodo, r2)) +
+  geom_segment(aes(xend = periodo, yend = 0), color = "firebrick") +
+  geom_point(color = "firebrick") +
+  geom_line(aes(y = espectro$limite_revuelto), linetype = "dashed") +
+  scale_x_log10(breaks = c(30, 60, 90, 185, 365, 926)) +
+  labs(x = "Periodo (días)", y = expression(R^2), title = "Ciclos del río Chinchiná")
+
+head(colega[order(-colega$r2), ], 2)
+```
+
+**Pregunta 6.** Encuentra al menos tres errores. Pistas: qué se hizo antes del periodograma, cuánto dura la serie y de dónde salió la línea punteada. Corrige el análisis y escribe la conclusión que sí se sostiene.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Relleno de datos faltantes | Interpolar 15 días en Romerales | | |
+| Transformación del caudal | | | |
+| Cómo quité la tendencia | | | |
+| Serie de referencia para juzgar los picos | | | |
+| Número de etapas | | | |
+
+# Cierre
+
+- Un periodograma pregunta, periodo por periodo, cuánta varianza explica una onda. Solo se puede hablar de periodos entre 2 intervalos y la mitad de la serie.
+- Una tendencia sin quitar se disfraza de ciclo largo.
+- La referencia para juzgar un pico es una serie con la misma memoria, no los días revueltos.
+- El agrupamiento libre encuentra tipos de meses; el secuencial encuentra etapas y sus fronteras.
+- El caudal de Chinchiná tiene un ritmo cercano a seis meses, el de las dos temporadas de lluvia.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu periodograma y responder una pregunta como estas: ¿qué verías si solo hubieran medido un día cada cuatro meses? ¿Por qué no puedes hablar de El Niño con esta serie? ¿Qué cambia si agrupas días en vez de meses?
+:::
+
+**Próxima sesión (26).** Del tiempo al espacio: pesos espaciales, autocorrelación y correlogramas con los ácaros de `mite`.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Sección 4.14.
+- Legendre, P. y Gauthier, O. (2014). Statistical methods for temporal and space–time analysis of community composition data. *Proceedings of the Royal Society B* 281: 20132728. <https://doi.org/10.1098/rspb.2013.2728>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 12.
+- Datos: oferta hídrica de las cuencas de Manizales e índice ONI, disponibles en el sitio del curso.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

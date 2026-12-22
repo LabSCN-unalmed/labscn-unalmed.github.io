@@ -1,0 +1,467 @@
+---
+title: "¿Qué tramo del río hace que el río sea diverso?"
+subtitle: "Sesión 9 · Rarefacción, diversidad beta y contribución local (LCBD)"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿Un sitio con pocas especies puede ser el que más aporta a la diversidad de toda la región?
+
+**Al terminar podrás:**
+
+1. Comparar la riqueza de muestras de distinto tamaño con rarefacción y con cobertura.
+2. Separar la diversidad regional (gamma) en diversidad local (alfa) y diferencias entre sitios (beta).
+3. Calcular la contribución local a la beta (LCBD) y decir si un valor alto es buena o mala noticia.
+
+**Lecturas.** Principal: Chao et al. (2014), *Ecological Monographs* 84: 45–67. Apoyo: L&L (2012) 6.5; NEwR (2018) 8.3 y 8.4; Legendre (2014); Hsieh et al. (2016); Baselga (2026).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Rarefacción, 35 min · Diversidad beta y LCBD en el Doubs, 40 min · Taller 2, 30 min · Cierre, 5 min.
+
+**Entrega.** El taller de la sección 6 es el **Taller 2** del curso.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+# Si te falta alguno: install.packages(c("vegan", "iNEXT", "adespatial", "ggplot2"))
+library(vegan)        # rarefacción e índices
+library(iNEXT)        # rarefacción y extrapolación con números de Hill
+library(adespatial)   # diversidad beta: LCBD, reemplazo y riqueza
+library(ggplot2)      # gráficos
+
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** parcelas y **tus** sitios en la sección 6, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 8 medimos la diversidad **dentro** de una parcela. Una región tiene además otra fuente de diversidad: que sus sitios sean **distintos entre sí**. Whittaker les puso nombre a las tres piezas:
+
+- **Alfa:** diversidad de un sitio.
+- **Gamma:** diversidad de todos los sitios juntos.
+- **Beta:** cuánto cambia la comunidad de un sitio a otro.
+
+Antes de comparar sitios hay que resolver lo que quedó pendiente: una muestra con más individuos trae más especies solo por ser más grande.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en una cuenca con 30 puntos de muestreo, desde un nacimiento limpio hasta un tramo contaminado. Si tuvieras que señalar el punto "más especial" por su comunidad de peces, ¿cuál sería? ¿Sería también el más rico en especies?
+
+> Mi predicción:
+:::
+
+# Rarefacción: comparar con el mismo esfuerzo
+
+## La intuición de la bolsa
+
+Imagina dos bolsas de semillas. De la primera sacaste 100 y encontraste 10 especies; de la segunda, 20 y encontraste 8. ¿Cuál bolsa es más rica? La pregunta justa es: **si de la primera hubieras sacado solo 20, ¿cuántas especies tendrías?**
+
+```{r}
+#| label: juguete-rarefaccion
+bolsa1 <- c(40, 25, 15, 8, 5, 3, 1, 1, 1, 1)   # 100 semillas, 10 especies
+bolsa2 <- c(5, 4, 3, 3, 2, 1, 1, 1)            # 20 semillas, 8 especies
+
+# A mano: saca 20 semillas de la bolsa 1, cuenta especies y repite 999 veces
+semillas1 <- rep(seq_along(bolsa1), bolsa1)
+set.seed(9)
+conteos <- replicate(999, length(unique(sample(semillas1, 20))))
+mean(conteos)
+
+# La misma respuesta con fórmula exacta
+as.numeric(rarefy(bolsa1, sample = 20))
+```
+
+Con 20 semillas, la bolsa 1 daría unas 5.8 especies, menos que las 8 de la bolsa 2. Eso es la rarefacción: bajar la muestra grande al tamaño de la pequeña.
+
+## Dos parcelas de Barro Colorado
+
+La parcela 18 está en el pantano y la 35 es bosque joven.
+
+```{r}
+#| label: datos-bci
+data(BCI)
+data(BCI.env)
+dos <- BCI[c(18, 35), ]
+
+data.frame(parcela = c(18, 35), habitat = BCI.env$Habitat[c(18, 35)],
+           arboles = rowSums(dos), especies = specnumber(dos),
+           con_347_arboles = round(as.numeric(rarefy(dos, sample = 347)), 1),
+           row.names = NULL)
+```
+
+Sin corregir, la diferencia es de 6 especies (89 contra 83). Con el mismo número de árboles pasa a ser de unas 27, porque la parcela 35 tenía 254 árboles más.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Las curvas de rarefacción de estas dos parcelas ya se aplanaron, o seguirían subiendo si contáramos más árboles? ¿Qué parcela subiría más?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-inext
+#| fig-cap: "Rarefacción (línea continua) y extrapolación (línea punteada) de la riqueza, con intervalos de confianza del 95 %. El punto es la muestra observada."
+#| fig-width: 8
+#| fig-height: 4.8
+lista <- list(`Parcela 18` = unlist(BCI[18, ]), `Parcela 35` = unlist(BCI[35, ]))
+set.seed(9)
+curvas <- iNEXT(lista, q = 0, datatype = "abundance", nboot = 50)
+
+tam <- curvas$iNextEst$size_based
+obs <- tam[tam$Method == "Observed", ]
+# El punto observado se repite para que las dos líneas queden unidas
+rar <- tam[tam$Method != "Extrapolation", ]
+ext <- tam[tam$Method != "Rarefaction", ]
+
+ggplot(tam, aes(m, qD, color = Assemblage, fill = Assemblage)) +
+  geom_ribbon(aes(ymin = qD.LCL, ymax = qD.UCL), alpha = 0.2, color = NA) +
+  geom_line(data = rar, linewidth = 1) +
+  geom_line(data = ext, linewidth = 1, linetype = "dashed") +
+  geom_point(data = obs, aes(shape = Assemblage), size = 3) +
+  scale_color_viridis_d(end = 0.7) +
+  scale_fill_viridis_d(end = 0.7) +
+  labs(x = "Número de árboles", y = "Riqueza (q = 0)",
+       color = NULL, fill = NULL, shape = NULL)
+```
+
+Ninguna curva se ha aplanado. La de la parcela 35 sigue subiendo porque tiene muchas especies con un solo árbol (44 de 83), y esas especies son la señal de que faltan otras por ver. Al extrapolar, las curvas incluso se cruzan.
+
+## Igual tamaño o igual cobertura
+
+Contar el mismo número de árboles no garantiza el mismo **grado de completitud**. La **cobertura** estima qué proporción de los árboles del bosque pertenece a especies que ya registraste. Chao et al. (2014) recomiendan comparar también a igual cobertura.
+
+```{r}
+#| label: cobertura
+curvas$DataInfo[, c("Assemblage", "n", "S.obs", "SC", "f1")]   # SC = cobertura; f1 = con un árbol
+
+set.seed(9)
+estimateD(lista, q = c(0, 1, 2), base = "coverage", level = 0.90, nboot = 50)[
+  , c("Assemblage", "Order.q", "m", "Method", "SC", "qD")]
+```
+
+Las dos parcelas ya cubren cerca del 92 % de los árboles del bosque, así que al bajarlas al 90 % solo interpolamos. La parcela 18 sigue siendo más diversa en los tres órdenes, y la ventaja crece con *q*.
+
+::: {.callout-warning}
+## Extrapolar no es muestrear
+
+Si pides una cobertura mayor que la observada, `iNEXT` extrapola. Para q = 0 no conviene pasar del doble de la muestra, y aun ahí el intervalo es ancho. En estas dos parcelas la extrapolación llega a invertir el orden en riqueza: eso habla de la incertidumbre sobre las especies raras, no de un hallazgo.
+:::
+
+# Alfa, beta y gamma
+
+La forma más simple de unirlas es multiplicativa: $\gamma = \bar{\alpha} \times \beta$. Beta dice **cuántas comunidades completamente distintas** equivaldrían a la variación observada.
+
+```{r}
+#| label: datos-doubs
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+peces <- peces[rowSums(peces) > 0, ]        # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+```
+
+```{r}
+#| label: whittaker
+abg <- function(Y) {
+  alfa  <- mean(specnumber(Y))
+  gamma <- sum(colSums(Y) > 0)
+  c(alfa = alfa, gamma = gamma, beta = gamma / alfa)
+}
+round(rbind(Doubs = abg(peces), BCI = abg(BCI)), 2)
+```
+
+El río tiene una beta de 2.09 y el bosque, de 2.48. Pero un número no dice **cómo** difieren los sitios ni **cuáles** son los responsables.
+
+## Dos maneras de ser distintos
+
+```{r}
+#| label: juguete-beta
+reemplazo <- rbind(A = c(1, 1, 1, 0, 0, 0),
+                   B = c(0, 0, 1, 1, 1, 0))   # cambian las especies
+riqueza   <- rbind(A = c(1, 1, 1, 1, 1, 0),
+                   B = c(0, 0, 0, 0, 1, 0))   # B es un subconjunto de A
+
+partes <- function(Y) beta.div.comp(Y, coef = "J", quant = FALSE)$part
+round(rbind(reemplazo = partes(reemplazo), riqueza = partes(riqueza)), 2)
+```
+
+Los dos pares tienen la misma disimilitud de Jaccard (0.8, que aparece como `BDtotal` = 0.4 porque se divide entre $n(n-1)$). En el primero, unas especies **reemplazan** a otras. En el segundo, B solo **perdió** especies. Para conservar la región, el primer caso pide proteger ambos sitios; el segundo sugiere que A ya contiene a B.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿Qué dominará en el Doubs, el reemplazo o la diferencia de riqueza? ¿Y entre las parcelas de Barro Colorado, que están en el mismo bosque?
+
+> Doubs:
+>
+> Barro Colorado:
+:::
+
+```{r}
+#| label: particion
+round(rbind(Doubs = partes(peces), BCI = partes(BCI)), 2)
+```
+
+Son casi opuestos. En el Doubs, el 72 % de la beta es diferencia de riqueza: río abajo se **suman** especies. En Barro Colorado, el 87 % es reemplazo: cada parcela tiene cerca de 91 especies, pero no las mismas.
+
+::: {.callout-caution}
+## Hay más de una partición
+
+Usamos la familia de Podani (`coef = "J"`), que separa reemplazo y diferencia de riqueza. La de Baselga (`coef = "BJ"`) separa recambio y anidamiento, y sus componentes no miden lo mismo. El debate sigue abierto (Legendre 2014; Baselga 2026). Escribe siempre cuál usaste.
+:::
+
+# LCBD: ¿qué sitio aporta más?
+
+## La beta como varianza
+
+Legendre y De Cáceres (2013) proponen medir la beta como la **varianza total** de la tabla de especies transformada. Si es una varianza, se puede repartir: cada sitio aporta según qué tan lejos está de la comunidad promedio. Esa fracción es su **LCBD**, y todas suman 1.
+
+```{r}
+#| label: lcbd-a-mano
+Y <- decostand(peces, method = "hellinger")          # sesión 4
+desvios2 <- scale(Y, center = TRUE, scale = FALSE)^2  # distancia² al promedio
+
+SS_total <- sum(desvios2)
+BD_total <- SS_total / (nrow(Y) - 1)
+lcbd_mano <- rowSums(desvios2) / SS_total
+
+round(BD_total, 3)
+sum(lcbd_mano)
+```
+
+`beta.div()` hace lo mismo y agrega una prueba por permutación (sesión 5), que pregunta si el sitio es más singular de lo esperado cuando las especies se reparten al azar.
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+El sitio 1 (cabecera) tiene una sola especie, la trucha. Los sitios 23 a 25 están en el tramo contaminado. Los sitios 18 a 22 tienen más de 20 especies. ¿Cuáles tendrán la LCBD más alta?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: lcbd
+set.seed(9)
+bd <- beta.div(peces, method = "hellinger", nperm = 9999)
+all.equal(unname(bd$LCBD), unname(lcbd_mano))
+
+aporte <- data.frame(
+  sitio    = as.integer(rownames(peces)),
+  das      = ambiente$das,
+  especies = specnumber(peces),
+  LCBD     = bd$LCBD,
+  p        = bd$p.LCBD,
+  p_holm   = p.adjust(bd$p.LCBD, "holm"),  # corrige por hacer 29 pruebas
+  row.names = NULL
+)
+head(aporte[order(-aporte$LCBD), ], 6)
+```
+
+```{r}
+#| label: fig-lcbd
+#| fig-cap: "LCBD a lo largo del río. El color es el número de especies; el triángulo marca p < 0.05 después de la corrección de Holm; la línea punteada es el aporte promedio (1/29)."
+#| fig-width: 9
+#| fig-height: 5
+aporte$significativo <- ifelse(aporte$p_holm < 0.05, "Sí", "No")
+
+ggplot(aporte, aes(das, LCBD)) +
+  geom_hline(yintercept = 1 / nrow(peces), linetype = "dashed") +
+  geom_line(color = "grey70") +
+  geom_point(aes(color = especies, shape = significativo), size = 4) +
+  geom_text(aes(label = sitio), vjust = -1.3, size = 3) +
+  scale_color_viridis_c(end = 0.9) +
+  expand_limits(y = 0.077) +
+  labs(x = "Distancia a la fuente (km)", y = "LCBD",
+       color = "Especies", shape = "Singular (Holm)")
+```
+
+Los sitios que más aportan a la beta son **pobres** en especies. Tras corregir por las 29 pruebas quedan dos: el 1, una cabecera con solo truchas, y el 23, el inicio del tramo contaminado.
+
+::: {.callout-warning}
+## LCBD alta no significa "conservar"
+
+La LCBD mide **singularidad**, no valor. El sitio 1 es singular porque la cabecera es un ambiente natural distinto; el 23, porque está degradado. El número es parecido y la decisión de manejo es la contraria: uno se protege, el otro se restaura. Eso no lo dice la estadística, lo dices tú.
+:::
+
+## ¿Qué especies mueven la beta?
+
+```{r}
+#| label: scbd
+scbd <- sort(bd$SCBD, decreasing = TRUE)
+round(scbd[scbd > mean(scbd)], 3)   # aportan más que el promedio
+```
+
+La trucha (`Satr`) encabeza la lista, seguida por el piscardo (`Phph`), el alburno (`Alal`), el lobo de río (`Neba`) y el rutilo (`Ruru`). Son especies abundantes en unos tramos y ausentes en otros.
+
+# Taller 2: tus parcelas y tu tramo
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_parcelas <- sort(sample(1:50, 2))                        # parcelas de BCI
+mis_sitios   <- sort(as.integer(sample(rownames(peces), 15)))  # sitios del Doubs
+mis_parcelas
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+```
+
+**Pregunta 1 (predicción).** Mira `mis_sitios` y `mi_ambiente$das`. ¿Qué sitio de tu subconjunto esperas que tenga la LCBD más alta? ¿Por qué?
+
+> Respuesta:
+
+**Pregunta 2 (rarefacción).** Compara la riqueza de tus dos parcelas de BCI sin corregir, con igual número de árboles y con igual cobertura. ¿Cambia la conclusión? Dibuja las dos curvas.
+
+```{r}
+#| label: taller-rarefaccion
+mi_lista <- list(primera = unlist(BCI[mis_parcelas[1], ]),
+                 segunda = unlist(BCI[mis_parcelas[2], ]))
+
+# Completa aquí con rarefy() y estimateD().
+# Pista: elige un level menor que la cobertura (SC) de tus dos parcelas.
+```
+
+> Respuesta:
+
+**Pregunta 3 (LCBD).** Calcula la LCBD de tus 15 sitios. Compara el valor de cada sitio con el que tenía en el análisis de los 29. ¿Por qué cambia si los peces del sitio son los mismos?
+
+```{r}
+#| label: taller-lcbd
+# Completa aquí con beta.div().
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Retira tu sitio con mayor LCBD y recalcula la beta total y la partición en reemplazo y diferencia de riqueza. ¿Cuánto cambia cada una? ¿Tu tramo se comporta como el río completo?
+
+```{r}
+#| label: taller-sensibilidad
+# Completa aquí con beta.div() y partes().
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** En el bosque, la cuenca o el suelo de tu tesis, nombra un sitio que esperarías singular por razones naturales y otro por degradación. ¿Qué variable medirías para distinguirlos, ya que la LCBD no puede?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega juntó las parcelas de Barro Colorado por hábitat, contó especies y concluyó: *"El bosque de meseta baja tiene 210 especies y el pantano solo 128. El pantano es el hábitat menos importante para la diversidad de árboles y puede excluirse del plan de conservación."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Gráfico del colega (no lo uses como modelo)."
+#| fig-width: 7
+#| fig-height: 4
+por_habitat <- rowsum(as.matrix(BCI), as.character(BCI.env$Habitat))
+colega <- data.frame(habitat = rownames(por_habitat),
+                     especies = specnumber(por_habitat))
+
+ggplot(colega, aes(reorder(habitat, -especies), especies)) +
+  geom_col(fill = "steelblue") +
+  geom_text(aes(label = especies), vjust = -0.4) +
+  expand_limits(y = 230) +
+  labs(x = "Hábitat", y = "Número de especies")
+```
+
+**Pregunta 6.** Encuentra el error, explica en dos o tres frases por qué la conclusión no se sostiene y corrige el análisis. Después piensa: ¿qué medida de esta sesión usarías para decidir si el pantano aporta algo que los demás hábitats no tienen?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Base de comparación (tamaño o cobertura) | | | |
+| Nivel de rarefacción | | | |
+| Transformación o distancia para la beta | | | |
+| Familia de la partición (Podani o Baselga) | | | |
+| Corrección por pruebas múltiples | | | |
+
+# Cierre
+
+- La riqueza observada depende del esfuerzo. Compara a igual tamaño o a igual cobertura, y desconfía de las extrapolaciones largas.
+- Beta es la diferencia entre sitios. Puede venir de reemplazo de especies o de diferencias de riqueza, y eso cambia la decisión de manejo.
+- La LCBD señala los sitios singulares, no los valiosos. En el Doubs, los más singulares son los más pobres.
+- La LCBD es relativa: si cambia el conjunto de sitios, cambia el valor.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu gráfico de LCBD y responder una pregunta como estas: ¿qué pasaría con la LCBD del sitio 1 si agrego diez cabeceras con truchas? ¿Por qué dos parcelas con igual número de árboles pueden tener distinta cobertura? ¿Puede un sitio con todas las especies de la región tener LCBD alta?
+:::
+
+**Próxima sesión (10).** Semejanza entre comunidades: el problema del doble cero, con Jaccard, Bray-Curtis y Hellinger.
+
+## Referencias {.unnumbered}
+
+- Baselga, A. (2026). Partitioning beta diversity into turnover and nestedness-resultant components is a mathematically and biologically consistent framework. *Ecography* 2026: e08657. <https://doi.org/10.1002/ecog.08657>
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 8.
+- Chao, A. et al. (2014). Rarefaction and extrapolation with Hill numbers: a framework for sampling and estimation in species diversity studies. *Ecological Monographs* 84: 45–67. <https://doi.org/10.1890/13-0133.1>
+- Hsieh, T. C., Ma, K. H. y Chao, A. (2016). iNEXT: an R package for rarefaction and extrapolation of species diversity (Hill numbers). *Methods in Ecology and Evolution* 7: 1451–1456. <https://doi.org/10.1111/2041-210X.12613>
+- Legendre, P. (2014). Interpreting the replacement and richness difference components of beta diversity. *Global Ecology and Biogeography* 23: 1324–1334. <https://doi.org/10.1111/geb.12207>
+- Legendre, P. y De Cáceres, M. (2013). Beta diversity as the variance of community data: dissimilarity coefficients and partitioning. *Ecology Letters* 16: 951–963. <https://doi.org/10.1111/ele.12141>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 6.5.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

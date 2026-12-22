@@ -1,0 +1,398 @@
+---
+title: "¿Podría otra persona repetir tu análisis mañana?"
+subtitle: "Sesión 1 · R, Positron y Quarto: proyectos reproducibles"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si te enfermas hoy, ¿un compañero podría abrir tu carpeta y obtener exactamente tus resultados?
+
+**Al terminar podrás:**
+
+1. Crear un proyecto en Positron con una estructura de carpetas ordenada.
+2. Usar objetos, vectores y tablas de R, y leer un archivo de datos sin dañar los decimales.
+3. Escribir un documento Quarto que mezcle texto, código y un gráfico, y que otra persona pueda volver a ejecutar.
+
+**Lecturas.** Principal: Alston y Rick (2021), *Bulletin of the Ecological Society of America* 102(2): e01801. Apoyo: L&L (2012) 1.7; NEwR (2018) cap. 1; TEA (2018) cap. 1.
+
+**Distribución del tiempo (2 h).** Instalación y primer proyecto, 30 min · R con cinco parcelas, 35 min · Doubs, 30 min · Taller con tu subconjunto, 20 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+No necesitas haber programado antes. Todo lo que hoy parezca nuevo se repetirá en las 27 sesiones siguientes.
+
+## Instalar
+
+1. **R** (versión 4.4 o posterior), desde <https://cran.r-project.org>. Es el motor que hace los cálculos.
+2. **Positron**, desde <https://positron.posit.co>. Es el programa donde escribes y ejecutas el código. Ya trae Quarto incluido.
+
+## Crear el proyecto
+
+Un proyecto es una carpeta que contiene **todo** lo que el análisis necesita. En Positron, abre el menú *New* (arriba a la izquierda), elige *New Folder from Template* y luego la plantilla de R. Ponle un nombre sin espacios ni tildes, por ejemplo `ecologia-numerica`. Después, crea dentro esta estructura:
+
+```
+ecologia-numerica/
+├── bases_datos/                      datos originales, que nunca se editan a mano
+└── sesion01-r-positron-quarto.qmd    este archivo
+```
+
+Guarda este tutorial en la carpeta y ábrelo desde Positron. Verás cuatro zonas:
+
+| Zona | Para qué sirve |
+|---|---|
+| Editor (centro) | Escribir y guardar el documento |
+| Consola (abajo) | Ver los resultados y probar cosas que no vas a guardar |
+| Variables (derecha) | Ver qué objetos existen en este momento |
+| Explorador (izquierda) | Ver los archivos del proyecto |
+
+Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+## Instalar y cargar paquetes
+
+Un paquete agrega funciones a R. Se **instala** una sola vez y se **carga** en cada sesión de trabajo. Copia esta línea en la consola, no en el documento:
+
+```{r}
+#| label: instalar
+#| eval: false
+install.packages(c("ggplot2", "ggrepel", "ggdendro", "tidyr", "vegan", "ade4"))
+```
+
+```{r}
+#| label: paquetes
+library(ggplot2)   # gráficos
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Un análisis ecológico toma muchas decisiones pequeñas: qué sitios se descartan, en qué unidades está el oxígeno, qué especie se corrigió porque estaba mal escrita. Si esas decisiones se hacen a mano en una hoja de cálculo, desaparecen. Si se escriben en un documento con código, quedan registradas y cualquiera puede revisarlas.
+
+A eso le llamamos un análisis **reproducible**: con los mismos datos y el mismo código, otra persona obtiene el mismo resultado. No garantiza que el análisis sea correcto. Garantiza que se puede **revisar**.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en el último análisis que hiciste (una tarea, la tesis de pregrado, un informe). Si hoy te pidieran repetir la figura principal con dos datos corregidos, ¿cuánto tardarías? ¿Qué paso no podrías reconstruir?
+
+> Mi respuesta:
+:::
+
+# Intuición con cinco parcelas
+
+## R como calculadora con memoria
+
+La flecha `<-` guarda un valor con un nombre. Lo que está después de `#` es un comentario que R ignora.
+
+```{r}
+#| label: objetos
+dap <- 32.5                  # diámetro a la altura del pecho, en cm
+area_basal <- pi * (dap / 200)^2   # en m2
+area_basal
+```
+
+## Vectores: una columna de la libreta
+
+Un vector es una serie de valores del mismo tipo. Se crea con `c()`.
+
+```{r}
+#| label: vectores
+arboles <- c(12, 30, 8, 25, 0)                       # árboles por parcela
+bosque  <- c("ripario", "ladera", "ripario", "ladera", "pastizal")
+
+arboles / 0.1        # árboles por hectárea, si cada parcela mide 0.1 ha
+mean(arboles)        # promedio
+arboles[2]           # el segundo valor
+arboles[arboles > 10]   # solo los mayores que 10
+```
+
+Fíjate en que R operó sobre las cinco parcelas a la vez, sin repetir la instrucción.
+
+## Tablas: la libreta completa
+
+Un `data.frame` junta vectores del mismo largo. Cada fila es una parcela y cada columna una variable.
+
+```{r}
+#| label: tabla
+parcelas <- data.frame(bosque, arboles, row.names = paste0("P", 1:5))
+parcelas
+```
+
+Para pedir una parte se usa `tabla[filas, columnas]`. Si dejas vacío un lado de la coma, R entiende "todas".
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Qué devuelve cada línea? Escribe si esperas un número, una fila, una columna o una tabla.
+
+> `parcelas["P2", "arboles"]`:
+>
+> `parcelas[parcelas$bosque == "ripario", ]`:
+>
+> `parcelas$arboles`:
+:::
+
+```{r}
+#| label: indexar
+parcelas["P2", "arboles"]
+parcelas[parcelas$bosque == "ripario", ]
+parcelas$arboles
+```
+
+## Un error no es un fracaso
+
+R avisa de dos formas. Un **error** detiene el código. Una **advertencia** (*warning*) deja continuar, pero algo puede estar mal. La advertencia es más peligrosa, porque el resultado aparece de todos modos:
+
+```{r}
+#| label: advertencia
+#| warning: true
+as.numeric(c("12.2", "10,3", "sin dato"))
+```
+
+R convirtió en `NA` (dato faltante) todo lo que no entendió, **incluido 10,3**, porque para R el separador decimal es el punto. Recuerda este ejemplo: volverá en la sección 6.
+
+# Los datos del río Doubs
+
+Durante casi todo el curso trabajaremos con un mismo río: 30 sitios a lo largo del Doubs (Francia y Suiza), con 27 especies de peces y 11 variables ambientales (Verneaux 1973).
+
+## Traer los datos al proyecto
+
+Este código crea la carpeta `bases_datos` si no existe y descarga los archivos que falten. Es mejor que descargarlos a mano, porque deja escrito de dónde salieron.
+
+```{r}
+#| label: descargar
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+dir.create("bases_datos", showWarnings = FALSE)
+
+for (archivo in c("peces.csv", "ambientales.csv")) {
+  destino <- file.path("bases_datos", archivo)
+  if (!file.exists(destino)) download.file(paste0(url_base, archivo), destino)
+}
+
+list.files("bases_datos", pattern = "peces|ambientales")
+```
+
+La ruta `bases_datos/peces.csv` es **relativa**: empieza en la carpeta del proyecto. Funciona igual en tu computador y en el de tu compañero. Una ruta como `C:/Users/Ana/Escritorio/peces.csv` solo funciona en el computador de Ana.
+
+## Mirar el archivo antes de leerlo
+
+```{r}
+#| label: mirar-crudo
+readLines("bases_datos/ambientales.csv", n = 3)
+```
+
+Las columnas están separadas por punto y coma, y los decimales llevan coma. Es el formato usual de las hojas de cálculo en español. Para ese formato existe `read.csv2()`. La función `read.csv()`, en cambio, espera comas entre columnas y punto decimal.
+
+```{r}
+#| label: leer
+peces    <- read.csv2("bases_datos/peces.csv", row.names = 1)
+ambiente <- read.csv2("bases_datos/ambientales.csv", row.names = 1)
+
+dim(peces)      # filas (sitios) y columnas (especies)
+peces[1:5, 1:6]
+```
+
+Siempre que leas una tabla, revisa el **tipo** de cada columna con `str()`. Las variables numéricas deben decir `num` o `int`, nunca `chr` (texto).
+
+```{r}
+#| label: str
+str(ambiente)
+```
+
+## El primer gráfico
+
+¿Cuántas especies hay en cada sitio? `peces > 0` pregunta celda por celda si la especie está, y `rowSums()` cuenta las respuestas afirmativas de cada fila.
+
+```{r}
+#| label: riqueza
+rio <- data.frame(
+  sitio     = 1:30,
+  distancia = ambiente$das,          # km desde el nacimiento
+  riqueza   = rowSums(peces > 0)
+)
+head(rio)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿Cómo cambiará el número de especies desde el nacimiento hasta la desembocadura? Dibuja en papel la curva que esperas.
+
+> Mi predicción:
+:::
+
+Un gráfico de `ggplot2` se arma por capas que se suman con `+`: los datos, qué variable va en cada eje (`aes`), y la forma de dibujarlos (`geom_`).
+
+```{r}
+#| label: fig-riqueza
+#| fig-cap: "Número de especies de peces a lo largo del río Doubs. Las etiquetas son los números de sitio."
+#| fig-width: 8
+#| fig-height: 4.5
+ggplot(rio, aes(x = distancia, y = riqueza)) +
+  geom_line(colour = "grey60") +
+  geom_point(aes(colour = riqueza), size = 2.5) +
+  geom_text(aes(label = sitio), vjust = -0.9, size = 3) +
+  scale_colour_viridis_c(end = 0.9, guide = "none") +
+  scale_y_continuous(limits = c(0, 28)) +
+  labs(x = "Distancia desde el nacimiento (km)", y = "Número de especies")
+```
+
+La riqueza aumenta río abajo, pero no de forma pareja. El sitio 8 no tiene peces, y entre los sitios 23 y 25 la riqueza cae de golpe. El gráfico no dice **por qué**. Las variables ambientales darán pistas en las próximas sesiones.
+
+## El documento que estás leyendo
+
+Este tutorial es un archivo Quarto (`.qmd`). Tiene tres partes: un encabezado entre `---` con el título y el formato, texto normal, y celdas de código que empiezan con ```` ```{r} ````. Al oprimir **Preview** en Positron, Quarto ejecuta todas las celdas **desde cero y en orden**, y arma la página.
+
+::: {.callout-warning}
+## La prueba de la sesión limpia
+
+Que el código funcione en tu consola no prueba que sea reproducible: tal vez depende de un objeto que creaste hace una hora y ya borraste del documento. Quarto empieza con la memoria vacía. Si el documento se genera sin errores, el análisis está completo.
+:::
+
+# Taller: tu propio tramo del río
+
+Cada estudiante trabaja con 12 de los 30 sitios, elegidos a partir de su número de documento. `set.seed()` fija el punto de partida del azar: con el mismo número sale siempre el mismo sorteo.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(sample(1:30, 12))
+mis_sitios
+
+mi_rio <- rio[mis_sitios, ]
+```
+
+**Pregunta 1 (predicción).** Mira `mis_sitios` y la figura de la sección 4.3. Sin calcular, ¿el promedio de riqueza de tu tramo será mayor o menor que el del río completo? ¿Por qué?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Calcula el promedio de riqueza de tu tramo y el de los 30 sitios, y encuentra tu sitio con más especies.
+
+```{r}
+#| label: taller-calculo
+# Pista: which.max() devuelve la posición del valor más alto.
+mean(mi_rio$riqueza)
+
+# Completa aquí:
+```
+
+> ¿Se cumplió tu predicción? Explica la diferencia:
+
+**Pregunta 3 (gráfico).** Repite el gráfico de la sección 4.3 con `mi_rio`. ¿Contarías la misma historia del río si solo tuvieras tus 12 sitios? Nombra un sitio que no te tocó y que cambia la interpretación.
+
+```{r}
+#| label: taller-grafico
+# Copia aquí el gráfico y cambia los datos.
+```
+
+> Respuesta:
+
+**Pregunta 4 (prueba de reproducibilidad).** Entrega tu carpeta a un compañero, sin explicarle nada. Debe generar tu documento con *Preview* en su computador. Anota qué falló y cómo lo arreglaste. Si no falló nada, anota qué parte habría fallado con datos descargados a mano.
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Haz una lista de los archivos que tendría la carpeta de tu tesis. ¿Cuál dato de campo existe hoy solo en una libreta, un correo o la memoria de alguien?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega leyó los mismos datos con otra función y concluyó: *"La riqueza de peces sube y baja sin ningún patrón a lo largo del Doubs, así que la distancia al nacimiento no importa."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Gráfico del colega (no lo uses como modelo)."
+#| fig-width: 8
+#| fig-height: 4.5
+ambiente_colega <- read.csv("bases_datos/ambientales.csv", sep = ";", row.names = 1)
+
+datos_colega <- data.frame(distancia = ambiente_colega$das,
+                           riqueza   = rowSums(peces > 0))
+
+ggplot(datos_colega, aes(x = distancia, y = riqueza)) +
+  geom_line(aes(group = 1), colour = "grey60") +
+  geom_point(size = 2.5) +
+  labs(x = "Distancia", y = "Número de especies") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5))
+```
+
+R no mostró ningún error ni advertencia.
+
+**Pregunta 6.** Mira con cuidado el eje horizontal: ¿en qué orden están los valores? Encuentra el error, explica en dos o tres frases qué tipo de dato es `ambiente_colega$das` y por qué, y corrige el código. ¿Qué línea de la sección 4.2 habría descubierto el problema antes del gráfico?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Estructura de carpetas | | | |
+| Función para leer los datos | | | |
+| Ruta relativa o absoluta | | | |
+| Qué hacer con los datos originales si hay un error de digitación | | | |
+
+# Cierre
+
+- Un proyecto es una carpeta con todo adentro: datos originales, código y texto. Las rutas son relativas.
+- Los datos originales no se editan. Las correcciones se escriben en el código, donde se pueden revisar.
+- Después de leer una tabla se revisan `dim()` y `str()`. Un número leído como texto no siempre produce un error: a veces produce una conclusión falsa.
+- Si Quarto genera el documento desde cero, el análisis está completo.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para abrir tu proyecto en otro computador y responder una pregunta como estas: ¿qué pasa si borras la línea de `set.seed()` y generas el documento dos veces? ¿Por qué `read.csv()` no dio error con estos datos? ¿Qué parte de tu figura cambia si te tocan otros 12 sitios?
+:::
+
+**Próxima sesión (2).** La matriz ecológica: qué significan las filas, las columnas y los ceros, y por qué las unidades de `ambientales.csv` no son las que parecen.
+
+## Referencias {.unnumbered}
+
+- Alston, J. M. y Rick, J. A. (2021). A beginner's guide to conducting reproducible research. *Bulletin of the Ecological Society of America* 102(2): e01801. <https://doi.org/10.1002/bes2.1801>
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 1.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 1.7.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Cap. 1.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

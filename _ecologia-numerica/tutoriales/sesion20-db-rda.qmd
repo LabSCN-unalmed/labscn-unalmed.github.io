@@ -1,0 +1,457 @@
+---
+title: "¿Y si la distancia no es Euclidiana ni la respuesta es una recta?"
+subtitle: "Sesión 20 · db-RDA y relaciones no lineales en RDA"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** ¿Qué características del suelo se asocian con la vegetación del piso de un bosque de pino, y qué hacemos cuando una planta prefiere condiciones intermedias?
+
+**Al terminar podrás:**
+
+1. Usar cualquier coeficiente de distancia en un análisis canónico con `dbrda()`.
+2. Reconocer los valores propios negativos y decidir qué hacer con ellos.
+3. Detectar respuestas en forma de joroba e incluirlas en una RDA con términos cuadráticos.
+
+**Lecturas.** Principal: NEwR (2018) 6.3.2.10 y 6.3.3. Apoyo: L&L (2012) 11.1 y 11.6; Warton, Wright y Wang (2012), *Methods in Ecology and Evolution* 3: 89–101.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Dos juguetes, 30 min · Líquenes y suelos, 30 min · Respuestas curvas, 20 min · Taller, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta algún paquete, instálalo una sola vez desde la consola con `install.packages(c("vegan", "ggplot2", "ggrepel", "patchwork"))`.
+
+```{r}
+#| label: paquetes
+library(vegan)       # ordenación, permutaciones y casi todo el curso
+library(ggplot2)     # gráficos
+library(ggrepel)     # rótulos que no se tapan
+library(patchwork)   # unir gráficos en una figura
+
+theme_set(theme_bw())   # el mismo aspecto para todos los gráficos
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Las sesiones 18 y 19 dejaron dos supuestos escondidos:
+
+- **Distancia Euclidiana.** La RDA solo ve distancias Euclidianas. Hellinger ayuda, pero ¿y si por tu pregunta necesitas Bray-Curtis o Gower?
+- **Líneas rectas.** La RDA ajusta rectas. Pero una planta puede ser escasa en suelos muy secos y muy húmedos, y abundante en el medio. Una recta ajustada a una joroba da, con toda seguridad, "no hay relación".
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en una especie que conozcas bien. A lo largo de un gradiente (altitud, humedad, luz), ¿su abundancia sube sin parar, baja sin parar o tiene un máximo en el medio? ¿Qué tan largo tendría que ser tu muestreo para notarlo?
+
+> Mi especie y su forma:
+:::
+
+# Intuición con dos juguetes
+
+## Juguete 1: distancias que no caben en un plano
+
+La db-RDA sigue tres pasos: calcular la distancia que quieras, convertirla en ejes con una PCoA (sesión 16) y hacer una RDA con esos ejes. Si la distancia es la Euclidiana, volvemos a la RDA de siempre:
+
+```{r}
+#| label: dbrda-es-rda
+comunidad <- data.frame(
+  sp1 = c(1, 1, 2, 4, 1),
+  sp2 = c(4, 4, 2, 2, 0),
+  sp3 = c(1, 1, 3, 1, 3),
+  row.names = paste0("S", 1:5)
+)
+arcilla <- c(10, 15, 30, 25, 45)
+
+c(rda   = RsquareAdj(rda(comunidad ~ arcilla))$r.squared,
+  dbrda = RsquareAdj(dbrda(dist(comunidad) ~ arcilla))$r.squared)
+```
+
+Con Bray-Curtis aparece algo raro:
+
+```{r}
+#| label: negativos
+d_bray <- vegdist(comunidad, method = "bray")
+round(cmdscale(d_bray, k = 2, eig = TRUE)$eig, 3)            # Bray-Curtis
+round(cmdscale(sqrt(d_bray), k = 2, eig = TRUE)$eig, 3)      # su raíz cuadrada
+```
+
+Un **valor propio negativo** sería un eje con varianza negativa. Ocurre porque Bray-Curtis no siempre respeta la geometría de regla y compás: no hay forma de dibujar los cinco sitios con esas distancias exactas. Con la raíz cuadrada, el problema desaparece.
+
+| Opción | En `dbrda()` | Cuándo |
+|---|---|---|
+| No corregir | (por defecto) | Los negativos son pequeños frente a los positivos |
+| Raíz cuadrada de la distancia | `sqrt.dist = TRUE` | Bray-Curtis y otros coeficientes similares |
+| Corrección de Lingoes | `add = "lingoes"` | Cualquier distancia no Euclidiana |
+
+Corregir **cambia el R²**, porque cambia la varianza total. Se elige antes de ver el resultado y se informa.
+
+## Juguete 2: una joroba perfecta
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Una planta tiene estas abundancias en siete parcelas, de la más seca a la más húmeda: 1, 3, 6, 8, 6, 3, 1. ¿Qué R² dará una regresión lineal contra la humedad?
+
+> R²:
+:::
+
+```{r}
+#| label: joroba
+humedad <- 1:7
+planta  <- c(1, 3, 6, 8, 6, 3, 1)
+
+round(c(recta      = summary(lm(planta ~ humedad))$r.squared,
+        cuadratica = summary(lm(planta ~ poly(humedad, 2)))$r.squared), 2)
+```
+
+La recta da **exactamente cero**. La planta depende por completo de la humedad y el modelo lineal concluye que no le importa. `poly(humedad, 2)` agrega un término al cuadrado, que permite una curva, y lo hace con dos columnas no correlacionadas entre sí.
+
+# Líquenes, musgos y suelos
+
+`varespec` tiene la cobertura (%) de 44 plantas del sotobosque en 24 parcelas de pinares de *Pinus sylvestris*, y `varechem`, 14 variables del suelo de las mismas parcelas. Son datos del paquete `vegan` (Väre, Ohtonen y Oksanen 1995).
+
+```{r}
+#| label: datos-suelo
+data(varespec)
+data(varechem)
+dim(varespec)
+names(varechem)
+
+# ¿Cómo se reparte la varianza entre especies?
+varianza <- apply(varespec, 2, var)
+round(sort(100 * varianza / sum(varianza), decreasing = TRUE)[1:4], 1)
+```
+
+El liquen *Cladonia stellaris* (`Cladstel`) concentra por sí solo el 47 % de la varianza. Una RDA con coberturas crudas sería, casi, un análisis de una sola especie. Bray-Curtis compara parcela con parcela y es habitual con coberturas, así que lo usaremos.
+
+## Ajustar la db-RDA
+
+Hay 14 variables para 24 parcelas: demasiadas. Empezamos con la prueba global.
+
+```{r}
+#| label: dbrda-global
+completo <- dbrda(varespec ~ ., data = varechem, distance = "bray")
+set.seed(20)
+anova(completo, permutations = 999)
+RsquareAdj(completo)
+```
+
+El modelo con todo explica un 70 % en apariencia, pero solo 23 % ajustado, y la prueba global **no llega** a 0.05. Según la regla de la sesión 19, no se debe seleccionar variables a partir de aquí. La salida honesta es otra: proponer **antes de mirar** un modelo corto con sentido edáfico.
+
+Tomamos tres variables: aluminio (`Al`, tóxico para muchas raíces en suelos ácidos), fósforo (`P`) y potasio (`K`), dos nutrientes que suelen limitar el crecimiento.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿Cuál de las tres explicará más, dadas las otras dos? ¿Por qué?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: dbrda-corta
+corto <- dbrda(varespec ~ Al + P + K, data = varechem, distance = "bray")
+corto
+
+set.seed(20)
+anova(corto, permutations = 999)
+set.seed(20)
+anova(corto, by = "margin", permutations = 999)
+```
+
+::: {.callout-caution}
+## Una advertencia sobre este ejemplo
+
+`Al + P + K` es un modelo conocido: aparece en la documentación de `vegan`, donde salió de una selección sobre estos mismos datos. Por eso aquí el valor p sirve para aprender a leer la salida, no como evidencia nueva. En tu tesis, el modelo corto se escribe antes de ver los datos.
+:::
+
+El modelo explica 27 % (ajustado) y el aluminio es el que lleva el peso. En la salida, `RealDims` y los ejes `iMDS` corresponden a las dimensiones con valores propios negativos. ¿Importa corregirlos?
+
+```{r}
+#| label: correcciones
+sin_corregir <- corto
+raiz    <- dbrda(varespec ~ Al + P + K, varechem, distance = "bray", sqrt.dist = TRUE)
+lingoes <- dbrda(varespec ~ Al + P + K, varechem, distance = "bray", add = "lingoes")
+
+prueba <- function(m) {
+  set.seed(20)
+  a <- anova(m, permutations = 999)
+  c(R2_ajustado = RsquareAdj(m)$adj.r.squared, F = a$F[1], p = a$`Pr(>F)`[1])
+}
+round(rbind(sin_corregir = prueba(sin_corregir),
+            raiz_cuadrada = prueba(raiz),
+            lingoes = prueba(lingoes)), 3)
+```
+
+El R² ajustado va de 0.15 a 0.27 según la corrección, pero la conclusión (hay relación) no cambia. Moraleja: **no compares porcentajes explicados entre estudios sin mirar qué distancia y qué corrección usaron**.
+
+## Dibujar el resultado
+
+La db-RDA parte de distancias, así que no sabe nada de especies. `sppscores()` se las agrega después.
+
+```{r}
+#| label: fig-dbrda
+#| fig-cap: "db-RDA (Bray-Curtis) de la vegetación del sotobosque. El color es el aluminio del suelo. Se rotulan las diez especies más alejadas del origen."
+#| fig-width: 8
+#| fig-height: 6
+sppscores(corto) <- varespec
+p <- scores(corto, display = c("sites", "species", "bp"), choices = 1:2)
+
+parcelas <- data.frame(p$sites, nombre = rownames(varespec), Al = varechem$Al)
+especies <- data.frame(p$species, nombre = rownames(p$species))
+flechas  <- data.frame(p$biplot, nombre = rownames(p$biplot))
+names(parcelas)[1:2] <- names(especies)[1:2] <- names(flechas)[1:2] <- c("x", "y")
+
+# Especies y flechas se llevan al tamaño de la nube de parcelas
+tope <- max(abs(parcelas[, 1:2]))
+especies[, 1:2] <- especies[, 1:2] * tope / max(abs(especies[, 1:2]))
+flechas[, 1:2]  <- flechas[, 1:2] * 0.8 * tope / max(abs(flechas[, 1:2]))
+lejanas <- head(especies[order(-(especies$x^2 + especies$y^2)), ], 10)
+
+pct <- 100 * corto$CCA$eig[1:2] / corto$tot.chi
+ggplot(parcelas, aes(x, y)) +
+  geom_hline(yintercept = 0, colour = "grey80") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_point(aes(colour = Al), size = 3) +
+  geom_point(data = lejanas, shape = 3, colour = "grey45") +
+  geom_text_repel(data = lejanas, aes(label = nombre), size = 3,
+                  fontface = "italic", colour = "grey25") +
+  geom_segment(data = flechas, aes(x = 0, y = 0, xend = x, yend = y),
+               arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+  geom_text_repel(data = flechas, aes(label = nombre), colour = "firebrick", fontface = "bold") +
+  scale_colour_viridis_c() +
+  coord_equal() +
+  labs(x = sprintf("dbRDA1 (%.1f %%)", pct[1]), y = sprintf("dbRDA2 (%.1f %%)", pct[2]),
+       colour = "Al del suelo")
+```
+
+::: {.callout-warning}
+## ¿Y si mi conclusión depende de la distancia?
+
+Warton, Wright y Wang (2012) muestran que los métodos basados en distancias pueden confundir un cambio en la **variabilidad** con un cambio en la **composición** media. Mira siempre los datos originales de las especies que más pesan antes de contar una historia.
+:::
+
+# Respuestas curvas
+
+## Zonas de peces en el Doubs
+
+Volvemos al río, donde la posición (`das`, km desde la fuente) es un gradiente largo.
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]      # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]   # mismos sitios, mismo orden
+```
+
+```{r}
+#| label: fig-curvas
+#| fig-cap: "Abundancia (Hellinger) de cuatro especies a lo largo del río. Línea gris: recta; línea de color: curva cuadrática."
+#| fig-width: 8
+#| fig-height: 5.5
+peces_hel <- decostand(peces, method = "hellinger")
+
+elegidas <- c("Satr", "Thth", "Cogo", "Abbr")
+largo <- data.frame(
+  das = rep(ambiente$das, length(elegidas)),
+  especie = factor(rep(elegidas, each = nrow(peces)), levels = elegidas),
+  valor = unlist(peces_hel[, elegidas])
+)
+ggplot(largo, aes(das, valor)) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "grey60") +
+  geom_smooth(aes(colour = especie), method = "lm", formula = y ~ poly(x, 2), se = FALSE) +
+  geom_point(aes(colour = especie)) +
+  facet_wrap(~ especie) +
+  scale_colour_viridis_d(end = 0.85, guide = "none") +
+  labs(x = "Distancia a la fuente (km)", y = "Abundancia (Hellinger)")
+```
+
+La trucha (`Satr`) baja y la brema (`Abbr`) sube: una recta les sirve. El tímalo (`Thth`) y el cavilat (`Cogo`) aparecen río abajo de la cabecera y desaparecen después; la recta casi no los ve.
+
+```{r}
+#| label: rda-cuadratica
+recta <- rda(peces_hel ~ das, data = ambiente)
+curva <- rda(peces_hel ~ poly(das, 2), data = ambiente)
+
+c(recta = RsquareAdj(recta)$adj.r.squared, curva = RsquareAdj(curva)$adj.r.squared)
+```
+
+Para la comunidad completa la ganancia es pequeña (de 0.37 a 0.40), porque la mayoría de las especies cambia en una sola dirección. Para las de la zona media es la diferencia entre verlas y no verlas.
+
+## ¿Y en los suelos?
+
+```{r}
+#| label: fig-suelo-curvo
+#| fig-cap: "R² ajustado de cada variable de suelo por separado, con efecto lineal y cuadrático (db-RDA con Bray-Curtis)."
+#| fig-width: 7.5
+#| fig-height: 4.2
+bray_suelo <- vegdist(varespec, method = "bray")
+ajuste <- function(x, grado) RsquareAdj(dbrda(bray_suelo ~ poly(x, grado)))$adj.r.squared
+comparacion <- data.frame(
+  variable = rep(names(varechem), 2),
+  forma = rep(c("Lineal", "Cuadrática"), each = ncol(varechem)),
+  r2 = c(sapply(varechem, ajuste, grado = 1), sapply(varechem, ajuste, grado = 2))
+)
+ggplot(comparacion, aes(r2, reorder(variable, r2), colour = forma)) +
+  geom_vline(xintercept = 0, colour = "grey70") +
+  geom_line(aes(group = variable), colour = "grey70") +
+  geom_point(size = 2.5) +
+  scale_colour_viridis_d(end = 0.75) +
+  labs(x = "R² ajustado", y = NULL, colour = NULL)
+```
+
+Con el suelo desnudo (`Baresoil`) el R² ajustado pasa de 0.09 a 0.20: es la candidata más clara a tener una respuesta curva, seguida del potasio (`K`). Con el aluminio no se gana nada al agregar la curva. Un término cuadrático **gasta un grado de libertad** y se incluye cuando hay una razón, no en todas las variables por si acaso.
+
+# Taller: tus parcelas de bosque
+
+Trabajas con 18 de las 24 parcelas de `varespec`, elegidas con tu número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_parcelas <- sort(sample(nrow(varespec), 18))
+
+mi_vegetacion <- varespec[mis_parcelas, ]
+mi_vegetacion <- mi_vegetacion[, colSums(mi_vegetacion) > 0]
+mi_suelo <- varechem[mis_parcelas, ]
+
+dim(mi_vegetacion)
+rownames(mi_suelo)
+```
+
+**Pregunta 1 (predicción).** Escoge **dos** variables de suelo distintas de `Al` y escribe la hipótesis edáfica que las conecta con líquenes o musgos. Hazlo antes de mirar cualquier gráfico.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Ajusta la db-RDA con tus dos variables y Bray-Curtis. Reporta R² ajustado, valor p global y si hay valores propios negativos. Decide si corriges y justifícalo.
+
+```{r}
+#| label: taller-calculo
+# mi_modelo <- dbrda(mi_vegetacion ~ ... + ..., data = mi_suelo, distance = "bray")
+# Los valores propios negativos: eigenvals(mi_modelo)
+```
+
+> Respuesta:
+
+**Pregunta 3 (comparación).** Repite con una RDA sobre las coberturas transformadas con Hellinger. ¿Coinciden las dos conclusiones? Si no, ¿qué especies de **tus** parcelas causan la diferencia?
+
+> Respuesta:
+
+**Pregunta 4 (forma).** Agrega un término cuadrático a una de tus variables con `poly(variable, 2)`. ¿Mejora el R² ajustado? Dibuja la cobertura de la especie más abundante de tu subconjunto contra esa variable y di si la curva tiene sentido ecológico o la causa una sola parcela.
+
+```{r}
+#| label: taller-forma
+# Pista: names(which.max(colSums(mi_vegetacion)))
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** En el sitio que estudias, ¿cuál gradiente es lo bastante largo como para esperar jorobas y cuál es tan corto que una recta alcanza?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega estudió las tres especies de la zona media del Doubs (`Cogo`, `Thth` y `Teso`) y concluyó: *"La posición en el río no influye en estas especies (R² ajustado menor que cero, p muy alto). Son generalistas."*
+
+```{r}
+#| label: analisis-malo
+zona_media <- peces_hel[, c("Cogo", "Thth", "Teso")]
+modelo_colega <- rda(zona_media ~ das, data = ambiente)
+RsquareAdj(modelo_colega)$adj.r.squared
+set.seed(20)
+anova(modelo_colega, permutations = 999)
+```
+
+**Pregunta 6.** Encuentra el error, haz el gráfico que el colega no hizo y corrige el modelo. ¿Qué debería decir la conclusión? Explica también qué significa un R² ajustado negativo.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Coeficiente de distancia | | | |
+| Corrección de valores propios negativos | | | |
+| Variables de suelo y cuándo las elegí | | | |
+| Forma de la relación (recta o curva) | | | |
+
+# Cierre
+
+- La db-RDA permite usar la distancia que pida la pregunta. Con la Euclidiana es idéntica a la RDA.
+- Los valores propios negativos indican que la distancia no es Euclidiana. Se puede no corregir, tomar la raíz o usar Lingoes; hay que decirlo, porque el R² cambia.
+- La RDA y la db-RDA ajustan rectas en las variables explicativas. Una respuesta en joroba puede quedar en cero.
+- Los términos cuadráticos se agregan con `poly(x, 2)`, después de mirar los datos o por una hipótesis, y pagan su costo en el R² ajustado.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para responder una pregunta como estas: ¿qué le pasa a tu R² si usas la raíz de Bray-Curtis? ¿Cómo sabes que la curva de tu gráfico no la produce una sola parcela? ¿Por qué no seleccionamos variables a partir de las 14?
+:::
+
+**Próxima sesión (21).** Análisis de correspondencias canónicas (CCA): un método pensado para especies con un óptimo a lo largo del gradiente.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 6.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 11.
+- Väre, H., Ohtonen, R. y Oksanen, J. (1995). Effects of reindeer grazing on understorey vegetation in dry *Pinus sylvestris* forests. *Journal of Vegetation Science* 6: 523–530.
+- Warton, D. I., Wright, S. T. y Wang, Y. (2012). Distance-based multivariate analyses confound location and dispersion effects. *Methods in Ecology and Evolution* 3: 89–101. <https://doi.org/10.1111/j.2041-210X.2011.00127.x>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

@@ -1,0 +1,407 @@
+---
+title: "¿Por qué baja el oxígeno río abajo?"
+subtitle: "Sesión 6 · Correlación, regresión simple y múltiple"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** El oxígeno disminuye con la distancia al nacimiento. ¿Es la distancia la que lo consume, o hay algo más que cambia con ella?
+
+**Al terminar podrás:**
+
+1. Interpretar una correlación como dirección y fuerza de una relación lineal, y saber cuándo engaña.
+2. Ajustar una regresión simple y una múltiple en R, y leer pendientes, residuos y R².
+3. Explicar por qué un coeficiente cambia, incluso de signo, cuando entra otra variable al modelo.
+
+**Lecturas.** Principal: Warton (2022), *Eco-Stats*, caps. 2 a 4. Apoyo: Muff et al. (2022); Harrison et al. (2018), *PeerJ* 6: e4794; L&L (2012) 4.2 y 10.3; TEA (2018) A.5, A.6 y A.8.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con cinco sitios, 30 min · Doubs, 50 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre tu proyecto en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)   # gráficos
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 5 comparamos dos tramos del río. Pero el río no tiene dos tramos: cambia de forma continua. La **correlación** resume si dos variables cambian juntas. La **regresión** describe **cuánto** cambia una cuando cambia la otra, y permite considerar varias causas a la vez.
+
+Este tema es la base del módulo canónico: la RDA (sesión 18) es una regresión múltiple en la que la respuesta no es una variable, sino la tabla completa de especies.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Haz una lista de tres razones por las que el oxígeno disuelto podría bajar entre el nacimiento y la desembocadura. Marca cuáles están medidas en nuestra tabla (temperatura no hay).
+
+> Mi respuesta:
+:::
+
+# Intuición con cinco sitios
+
+```{r}
+#| label: juguete
+mini <- data.frame(
+  distancia = c(0, 1, 2, 3, 4),          # en cientos de km
+  oxigeno   = c(12, 11, 9, 10, 8),       # mg/L
+  row.names = LETTERS[1:5]
+)
+mini
+```
+
+## Correlación: ¿se desvían para el mismo lado?
+
+Para cada sitio preguntamos si está por encima o por debajo de la media en cada variable, y multiplicamos los dos desvíos.
+
+```{r}
+#| label: correlacion-a-mano
+dx <- mini$distancia - mean(mini$distancia)
+dy <- mini$oxigeno   - mean(mini$oxigeno)
+
+data.frame(sitio = rownames(mini), dx, dy, producto = dx * dy)
+
+sum(dx * dy) / sqrt(sum(dx^2) * sum(dy^2))   # correlación de Pearson, a mano
+cor(mini$distancia, mini$oxigeno)            # con R
+```
+
+Ningún producto es positivo: cuando la distancia está por encima de su media, el oxígeno no lo está. Por eso la correlación (−0.90) es negativa. Dividir por los tamaños de los desvíos la deja siempre entre −1 y 1, sin unidades.
+
+::: {.callout-tip}
+## La misma idea en geometría
+
+Si piensas en `dx` y `dy` como dos flechas, la correlación es el **coseno del ángulo** entre ellas: 1 si apuntan igual, 0 si son perpendiculares y −1 si son opuestas (TEA, apéndice A.5). La usaremos en la sesión 7 y en todos los biplots.
+:::
+
+## Regresión: la recta que menos se equivoca
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Dibuja los cinco puntos en papel y traza a ojo la mejor recta. ¿Qué oxígeno predice tu recta para la distancia 2? ¿Cuánto baja por cada 100 km?
+
+> Mi recta:
+:::
+
+El **residuo** es lo que la recta no acertó: valor observado menos valor predicho. La regresión busca la recta con la menor suma de residuos al cuadrado.
+
+```{r}
+#| label: fig-residuos
+#| fig-cap: "Recta de mínimos cuadrados. Los segmentos rojos son los residuos."
+#| fig-width: 6
+#| fig-height: 4
+recta <- lm(oxigeno ~ distancia, data = mini)
+mini$predicho <- fitted(recta)
+
+ggplot(mini, aes(x = distancia, y = oxigeno)) +
+  geom_abline(intercept = coef(recta)[1], slope = coef(recta)[2], colour = "grey40") +
+  geom_segment(aes(xend = distancia, yend = predicho), colour = "firebrick") +
+  geom_point(size = 3) +
+  geom_text(aes(label = rownames(mini)), vjust = -1) +
+  scale_y_continuous(limits = c(7, 13)) +
+  labs(x = "Distancia (cientos de km)", y = "Oxígeno (mg/L)")
+```
+
+```{r}
+#| label: comparar-rectas
+coef(recta)
+
+error <- function(intercepto, pendiente) {
+  sum((mini$oxigeno - (intercepto + pendiente * mini$distancia))^2)
+}
+c(minimos_cuadrados = error(11.8, -0.9),
+  otra_recta        = error(12, -1),
+  recta_plana       = error(mean(mini$oxigeno), 0))
+```
+
+Prueba con tu recta de papel: ningún par de números bajará de 1.9. La recta plana, que predice el promedio para todos, deja un error de 10. El **R²** es la parte de ese error que la recta logró quitar: $1 - 1.9/10 = 0.81$.
+
+# El río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+ambiente$sitio <- 1:30
+```
+
+## Todas las correlaciones con el oxígeno
+
+```{r}
+#| label: correlaciones
+variables <- c("das", "alt", "slo", "flo", "pH", "har", "pho", "nit", "amm", "bdo")
+
+data.frame(
+  variable = variables,
+  Pearson  = round(sapply(variables, function(v) cor(ambiente$oxy, ambiente[[v]])), 2),
+  Spearman = round(sapply(variables, function(v) cor(ambiente$oxy, ambiente[[v]],
+                                                     method = "spearman")), 2),
+  row.names = NULL
+)
+```
+
+**Pearson** mide relación lineal y es sensible a los extremos. **Spearman** usa solo el orden y mide si una variable sube o baja de forma consistente con la otra. Cuando difieren mucho, hay que mirar el gráfico: suele haber una curva o un sitio extremo.
+
+La relación más fuerte es con la demanda biológica de oxígeno (`bdo`), que mide cuánta materia orgánica se está descomponiendo en el agua.
+
+## Regresión simple: oxígeno y distancia
+
+```{r}
+#| label: simple
+simple <- lm(oxy ~ das, data = ambiente)
+round(coef(summary(simple)), 4)
+round(summary(simple)$r.squared, 2)
+```
+
+La pendiente es −0.008 mg/L **por km**. Dicho en una escala útil: cada 100 km, el oxígeno baja en promedio 0.8 mg/L. La distancia explica el 26 % de la variación.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Si la distancia fuera la única causa, los residuos estarían repartidos al azar a lo largo del río. ¿En qué sitios crees que la recta se equivoca más, y hacia dónde?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-simple
+#| fig-cap: "Oxígeno contra distancia al nacimiento. El color es la demanda biológica de oxígeno (mg/L)."
+#| fig-width: 8
+#| fig-height: 4.8
+ggplot(ambiente, aes(x = das, y = oxy)) +
+  geom_smooth(method = "lm", colour = "grey40", fill = "grey85") +
+  geom_point(aes(colour = bdo), size = 3) +
+  geom_text(aes(label = sitio), vjust = -1, size = 3) +
+  scale_colour_viridis_c(direction = -1) +
+  labs(x = "Distancia desde el nacimiento (km)", y = "Oxígeno disuelto (mg/L)",
+       colour = "DBO")
+```
+
+Los residuos **no** están al azar. Todos los sitios del 11 al 22 están por encima de la recta, y los del 23 al 27 por debajo. El color da la pista: los puntos muy bajos tienen DBO alta. Una recta con R² de 0.26 y p de 0.004 puede ser, a la vez, una mala descripción del río.
+
+## Regresión múltiple: dos explicaciones a la vez
+
+```{r}
+#| label: multiple
+multiple <- lm(oxy ~ das + bdo, data = ambiente)
+round(coef(summary(multiple)), 4)
+round(summary(multiple)$r.squared, 2)
+```
+
+| Modelo | Pendiente de la distancia | R² |
+|---|:---:|:---:|
+| `oxy ~ das` | −0.0081 | 0.26 |
+| `oxy ~ das + bdo` | −0.0033 | 0.75 |
+
+La pendiente de la distancia bajó a menos de la mitad. No es un error: **cambió la pregunta**. En el primer modelo es "¿cuánto cambia el oxígeno por km?". En el segundo es "¿cuánto cambia por km **entre sitios con la misma DBO**?". Buena parte de lo que parecía efecto de la distancia era materia orgánica, que abunda río abajo.
+
+::: {.callout-warning}
+## Agregar variables siempre sube el R²
+
+El R² nunca baja al agregar una variable, aunque sea ruido. Por eso se usa el **R² ajustado**, que descuenta el número de variables. Y un R² alto no prueba causa: solo dice que el modelo describe bien **estos** datos.
+:::
+
+## Revisar el modelo antes de creerle
+
+```{r}
+#| label: fig-diagnostico
+#| fig-cap: "Residuos del modelo múltiple a lo largo del río. El tamaño es la distancia de Cook: cuánto cambia el modelo si se retira ese sitio."
+#| fig-width: 8
+#| fig-height: 4.5
+ambiente$residuo <- resid(multiple)
+ambiente$cook    <- cooks.distance(multiple)
+
+ggplot(ambiente, aes(x = das, y = residuo)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(aes(size = cook, colour = cook)) +
+  geom_text(aes(label = sitio), vjust = -1.3, size = 3) +
+  scale_colour_viridis_c(end = 0.85, guide = "none") +
+  scale_y_continuous(expand = expansion(mult = 0.12)) +
+  labs(x = "Distancia desde el nacimiento (km)", y = "Residuo (mg/L)",
+       size = "Distancia\nde Cook")
+```
+
+El sitio 23 pesa mucho más que los otros (distancia de Cook de 0.91). Tiene una DBO altísima, pero más oxígeno del que el modelo espera. ¿Qué pasa si lo retiramos?
+
+```{r}
+#| label: sin-23
+rbind(con_23 = coef(multiple),
+      sin_23 = coef(update(multiple, subset = sitio != 23))) |> round(4)
+```
+
+El signo y el orden de magnitud se mantienen, así que la conclusión no depende de un solo sitio. Eso es lo que se reporta: no "borré el 23", sino "con y sin el 23 la conclusión es la misma".
+
+## La pendiente por permutación
+
+Con la herramienta de la sesión 5: si no hubiera relación, barajar el oxígeno entre los sitios daría pendientes parecidas a la observada.
+
+```{r}
+#| label: permutar-pendiente
+pendiente_obs <- coef(simple)["das"]
+
+set.seed(2026)
+pendientes <- replicate(1999, coef(lm(sample(oxy) ~ das, data = ambiente))["das"])
+(sum(abs(pendientes) >= abs(pendiente_obs)) + 1) / 2000
+```
+
+El resultado se parece al de la tabla clásica (0.004). Y comparte su limitación: los sitios vecinos se parecen, de modo que ambos son optimistas. Cuando los datos están agrupados (varias parcelas por finca, varios años por sitio) existen los modelos mixtos (Harrison et al. 2018).
+
+# Taller: tu propio modelo
+
+Cada estudiante trabaja con 20 sitios y una variable explicativa, según su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios  <- sort(sample(1:30, 20))
+mi_variable <- sample(c("nit", "har", "flo", "pho"), 1)
+
+mi_tabla <- data.frame(sitio = mis_sitios,
+                       oxy = ambiente$oxy[mis_sitios],
+                       das = ambiente$das[mis_sitios],
+                       x   = ambiente[mis_sitios, mi_variable])
+mi_variable
+head(mi_tabla)
+```
+
+**Pregunta 1 (predicción).** Antes de ajustar: ¿qué signo esperas para la pendiente de tu variable sobre el oxígeno? ¿Cambiará cuando agregues la distancia? Justifica con lo que mide la variable.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Ajusta `oxy ~ x`, `oxy ~ das` y `oxy ~ das + x`. Presenta una tabla con pendientes, R² y R² ajustado, y escribe la pendiente de `x` en una frase **con unidades**.
+
+```{r}
+#| label: taller-modelos
+modelo_x <- lm(oxy ~ x, data = mi_tabla)
+coef(modelo_x)
+
+# Completa aquí los otros dos modelos:
+```
+
+> Respuesta:
+
+**Pregunta 3 (interpretación).** ¿Cómo cambió la pendiente de tu variable al agregar la distancia? Explica el cambio con la correlación entre `x` y `das` en **tus** sitios.
+
+> Respuesta:
+
+**Pregunta 4 (diagnóstico).** Haz el gráfico de residuos contra distancia. Encuentra tu sitio con mayor distancia de Cook, ajusta el modelo sin él y di si tu conclusión se mantiene. ¿Qué tiene de especial ese sitio en el río?
+
+```{r}
+#| label: taller-diagnostico
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Nombra dos variables de tu sistema que siempre cambian juntas (por ejemplo, altitud y temperatura). ¿Qué muestreo permitiría separar sus efectos?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega agregó la altitud al modelo y concluyó: *"Al controlar por la distancia, el oxígeno disminuye con la altitud (p = 0.03). Es lógico: a mayor altitud hay menos presión y el agua retiene menos oxígeno. Por lo tanto, los sitios altos del Doubs son los menos oxigenados."*
+
+```{r}
+#| label: analisis-malo
+modelo_colega <- lm(oxy ~ das + alt, data = ambiente)
+round(coef(summary(modelo_colega)), 4)
+```
+
+La explicación física suena convincente. Eso la hace más peligrosa.
+
+**Pregunta 6.** Calcula la correlación simple entre `oxy` y `alt`, y la de `das` con `alt`. ¿Qué signo tiene cada una? Haz el gráfico de `alt` contra `das` y explica qué significa, **en este río**, "subir la altitud sin cambiar la distancia". ¿Qué parte de la conclusión es falsa y cuál simplemente no se puede evaluar con estos datos? Propón un modelo mejor.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Variable respuesta y variables explicativas | | | |
+| Pearson o Spearman | | | |
+| Variables que dejé por fuera y motivo | | | |
+| Sitios influyentes: qué hice | | | |
+| Forma de probar la pendiente | | | |
+
+# Cierre
+
+- La correlación mide si dos variables se desvían juntas de su media. No tiene unidades y no distingue causa de efecto.
+- La regresión da una pendiente con unidades. Se reporta en una escala que se entienda y junto con los residuos.
+- En una regresión múltiple, cada pendiente significa "con las otras variables constantes". Por eso cambia cuando cambia el modelo.
+- Si dos variables explicativas van siempre juntas, los datos no pueden separar sus efectos, por más pequeño que sea el valor p.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu gráfico de residuos y responder una pregunta como estas: ¿qué le pasa a la pendiente si mides la distancia en metros? ¿Y al R²? ¿Qué significaría que el intercepto de tu modelo fuera negativo? ¿Por qué el patrón de los residuos importa más que el valor p?
+:::
+
+**Próxima sesión (7).** Álgebra de matrices visual: distancias, flechas y ejes, para dejar de mirar dos variables a la vez y empezar a mirar once.
+
+## Referencias {.unnumbered}
+
+- Harrison, X. A. et al. (2018). A brief introduction to mixed effects modelling and multi-model inference in ecology. *PeerJ* 6: e4794. <https://doi.org/10.7717/peerj.4794>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Secciones 4.2 y 10.3.
+- Muff, S., Nilsen, E. B., O'Hara, R. B. y Nater, C. R. (2022). Rewriting results sections in the language of evidence. *Trends in Ecology & Evolution* 37: 203–210. <https://doi.org/10.1016/j.tree.2021.10.009>
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Apéndice A.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+- Warton, D. I. (2022). *Eco-Stats: Data Analysis in Ecology*. Springer. <https://doi.org/10.1007/978-3-030-88443-7>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

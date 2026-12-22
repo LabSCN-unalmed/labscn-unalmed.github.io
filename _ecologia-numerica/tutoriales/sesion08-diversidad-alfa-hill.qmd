@@ -1,0 +1,403 @@
+---
+title: "¿Cuál de estas parcelas de bosque es más diversa?"
+subtitle: "Sesión 8 · Diversidad alfa y números de Hill"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si una parcela tiene más especies de árboles que otra, ¿es siempre la más diversa?
+
+**Al terminar podrás:**
+
+1. Explicar por qué "diversidad" necesita que digas cuánto pesan las especies raras.
+2. Calcular los números de Hill (riqueza, Shannon y Simpson en número efectivo de especies) a mano y con `vegan`.
+3. Comparar parcelas con un perfil de diversidad y defender por escrito qué orden *q* usas.
+
+**Lecturas.** Principal: Roswell, Dushoff y Winfree (2021), *Oikos* 130: 321–338. Apoyo: L&L (2012) 6.5; NEwR (2018) 8.2; Chao, Chiu y Jost (2014).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 15 min · Intuición con dos bosques de juguete, 30 min · Barro Colorado, 45 min · Taller con tus parcelas, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+# Si te falta alguno: install.packages(c("vegan", "ggplot2"))
+library(vegan)     # índices de diversidad y los datos BCI
+library(ggplot2)   # gráficos
+
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** parcelas en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Tienes presupuesto para proteger una de dos parcelas de bosque. La primera tiene más especies, pero casi la mitad de sus árboles son de una sola. La segunda tiene algunas especies menos, repartidas de forma más pareja. ¿Cuál es más diversa?
+
+La pregunta no tiene respuesta hasta que decidas **cuánto cuenta una especie rara**. Si una especie con un solo árbol vale lo mismo que la dominante, gana la primera. Si lo que importa es qué tan probable es encontrar especies distintas al caminar, puede ganar la segunda. Los números de Hill ponen esa decisión en un solo número, *q*, y te obligan a declararla.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en un rastrojo joven y un bosque maduro que conozcas. ¿Cuál tiene más especies por parcela? ¿Cuál tiene una dominante más marcada? Escribe tu respuesta sin ejecutar nada todavía.
+
+> Mi predicción:
+:::
+
+# Intuición con dos bosques de juguete
+
+## La misma riqueza, dos bosques distintos
+
+```{r}
+#| label: juguete
+parejo   <- c(sp1 = 20, sp2 = 20, sp3 = 20, sp4 = 20, sp5 = 20)
+dominado <- c(sp1 = 96, sp2 = 1,  sp3 = 1,  sp4 = 1,  sp5 = 1)
+
+rbind(parejo, dominado)
+```
+
+Los dos bosques tienen 100 árboles y 5 especies, así que la riqueza los declara iguales. Pero en el segundo podrías caminar un buen rato y ver una sola especie.
+
+## Número efectivo de especies
+
+La idea de Hill es responder así: **¿cuántas especies igual de abundantes harían falta para producir esta misma diversidad?** Ese es el número efectivo de especies.
+
+$$
+{}^{q}D = \left( \sum_{i=1}^{S} p_i^{\,q} \right)^{1/(1-q)}
+$$
+
+Aquí $p_i$ es la proporción de árboles de la especie *i*, y *q* dice cuánto pesan las abundantes:
+
+| Orden | Nombre | Qué cuenta |
+|:---:|---|---|
+| $q = 0$ | Riqueza | Todas las especies por igual, sin mirar cuántos árboles tienen |
+| $q = 1$ | Exponencial de Shannon, $e^{H'}$ | Las especies en proporción a su abundancia |
+| $q = 2$ | Inverso de Simpson, $1/\sum p_i^2$ | Sobre todo las especies dominantes |
+
+En $q = 1$ la fórmula divide por cero, y se usa su límite, que es $e^{H'}$. Escribamos la función para ver que no hay nada escondido:
+
+```{r}
+#| label: funcion-hill
+hill <- function(x, q) {
+  p <- x[x > 0] / sum(x)                  # proporciones, sin ceros
+  if (q == 1) exp(-sum(p * log(p)))       # límite cuando q = 1
+  else        sum(p^q)^(1 / (1 - q))
+}
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+El bosque parejo tiene 5 especies igual de abundantes. ¿Cuánto valdrá su diversidad para q = 0, 1 y 2? ¿Y la del dominado: más cerca de 5 o de 1?
+
+> Parejo:
+>
+> Dominado:
+:::
+
+```{r}
+#| label: juguete-hill
+tabla <- sapply(c(q0 = 0, q1 = 1, q2 = 2), function(q)
+  c(parejo = hill(parejo, q), dominado = hill(dominado, q)))
+round(tabla, 2)
+```
+
+En el bosque parejo los tres números son 5. En el dominado la riqueza sigue en 5, pero el número efectivo baja a 1.25 y a 1.08: en la práctica, es un bosque de una especie.
+
+## Por qué no basta con el índice de Shannon
+
+El índice de Shannon, $H'$, es una entropía, no un número de especies. Mira qué pasa con un bosque que pierde la mitad de sus especies:
+
+```{r}
+#| label: principio-replicacion
+antes   <- rep(10, 16)   # 16 especies con 10 árboles cada una
+despues <- rep(10, 8)    # quedan 8
+
+round(rbind(
+  Shannon_H = c(antes = diversity(antes), despues = diversity(despues)),
+  Hill_q1   = c(hill(antes, 1), hill(despues, 1))
+), 2)
+```
+
+Desapareció el 50 % de las especies y $H'$ solo bajó un 25 % (de 2.77 a 2.08). El número de Hill pasó de 16 a 8, que es lo que de verdad ocurrió. Por eso las diferencias y los porcentajes se calculan sobre números de Hill, nunca sobre $H'$ (Jost 2006).
+
+# Los árboles de Barro Colorado
+
+`BCI` tiene 50 parcelas de una hectárea en la isla de Barro Colorado, Panamá, con todos los árboles de 10 cm o más de diámetro a la altura del pecho (Condit et al. 2002). `BCI.env` describe el hábitat de cada parcela.
+
+```{r}
+#| label: datos
+data(BCI)
+data(BCI.env)
+
+dim(BCI)
+table(BCI.env$Habitat)
+```
+
+Los hábitats son bosque maduro en meseta alta (`OldHigh`), meseta baja (`OldLow`) y ladera (`OldSlope`), pantano (`Swamp`) y bosque joven (`Young`).
+
+## Tres números por parcela
+
+```{r}
+#| label: hill-bci
+alfa <- data.frame(
+  parcela = 1:50,
+  habitat = BCI.env$Habitat,
+  arboles = rowSums(BCI),
+  q0 = apply(BCI, 1, hill, q = 0),
+  q1 = apply(BCI, 1, hill, q = 1),
+  q2 = apply(BCI, 1, hill, q = 2)
+)
+
+# Lo mismo con vegan, para comprobar nuestra función
+all.equal(alfa$q1, unname(exp(diversity(BCI))))
+all.equal(alfa$q2, unname(diversity(BCI, index = "invsimpson")))
+
+summary(alfa[, c("arboles", "q0", "q1", "q2")])
+```
+
+Una parcela típica tiene unas 91 especies, pero su diversidad equivale a la de unas 47 especies igual de abundantes (q = 1), o a la de unas 29 si solo importan las dominantes (q = 2). La distancia entre esos tres números mide la **desigualdad** en las abundancias.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+La parcela 35 es bosque joven y la 31 es bosque maduro. Tienen 83 y 77 especies. ¿Seguirá ganando la 35 con q = 1 y q = 2?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: comparar-31-35
+transform(alfa[c(31, 35), ], q1 = round(q1, 1), q2 = round(q2, 1))
+```
+
+La parcela 35 tiene más especies, pero con q = 1 la 31 equivale a 41.5 especies y la 35 a solo 14. Con q = 2 la diferencia es de 27.5 a 5. **El orden se invirtió** y ninguno de los números está mal: responden preguntas distintas.
+
+## ¿Qué hay detrás? La curva de rango y abundancia
+
+```{r}
+#| label: fig-rango
+#| fig-cap: "Curvas de rango y abundancia de las parcelas 31 (bosque maduro) y 35 (bosque joven). El eje vertical está en escala logarítmica."
+#| fig-width: 8
+#| fig-height: 4.5
+rango <- function(i) {
+  x <- sort(unlist(BCI[i, BCI[i, ] > 0]), decreasing = TRUE)
+  data.frame(parcela = factor(i), especie = names(x),
+             rango = seq_along(x), proporcion = x / sum(x), row.names = NULL)
+}
+rangos <- rbind(rango(31), rango(35))
+
+ggplot(rangos, aes(rango, proporcion, color = parcela, shape = parcela)) +
+  geom_line() +
+  geom_point() +
+  scale_y_log10() +
+  scale_color_viridis_d(end = 0.7) +
+  labs(x = "Rango de la especie (1 = la más abundante)",
+       y = "Proporción de árboles", color = "Parcela", shape = "Parcela")
+```
+
+```{r}
+#| label: dominantes
+head(rango(35), 3)[, c("especie", "proporcion")]
+```
+
+En la parcela 35, el 41 % de los árboles son *Gustavia superba*, una especie que domina en el bosque joven de la isla. La cola larga de especies con un solo árbol sostiene la riqueza, pero casi no cuenta cuando *q* sube.
+
+## El perfil de diversidad
+
+En vez de elegir tres valores de *q*, podemos dibujarlos todos. Si el perfil de una parcela está **siempre por encima** del de otra, es más diversa en cualquier orden. Si los perfiles **se cruzan**, la respuesta depende de *q*.
+
+```{r}
+#| label: fig-perfil
+#| fig-cap: "Perfiles de diversidad de tres parcelas de Barro Colorado."
+#| fig-width: 8
+#| fig-height: 4.5
+perfil <- function(i, q = seq(0, 3, by = 0.1)) {
+  data.frame(parcela = factor(i), q = q,
+             D = sapply(q, function(k) hill(unlist(BCI[i, ]), k)))
+}
+perfiles <- rbind(perfil(23), perfil(31), perfil(35))
+
+ggplot(perfiles, aes(q, D, color = parcela, linetype = parcela)) +
+  geom_line(linewidth = 1) +
+  scale_color_viridis_d(end = 0.8) +
+  labs(x = "Orden q (más a la derecha, menos cuentan las raras)",
+       y = "Número efectivo de especies",
+       color = "Parcela", linetype = "Parcela")
+```
+
+La parcela 23 está por encima de las otras dos en todo el perfil: de ella sí se puede decir "es más diversa" sin apellido. Las parcelas 31 y 35 se cruzan muy cerca de q = 0.
+
+## Las 50 parcelas a la vez
+
+```{r}
+#| label: fig-q0-q2
+#| fig-cap: "Riqueza contra diversidad de orden 2 en las 50 parcelas."
+#| fig-width: 8
+#| fig-height: 5
+ggplot(alfa, aes(q0, q2, color = habitat, shape = habitat)) +
+  geom_point(size = 3) +
+  geom_text(data = alfa[c(23, 31, 35), ], aes(label = parcela),
+            vjust = -1, color = "black", show.legend = FALSE) +
+  scale_color_viridis_d(end = 0.85) +
+  scale_shape_manual(values = c(16, 17, 15, 18, 8)) +
+  expand_limits(y = 42) +
+  labs(x = "Riqueza (q = 0)", y = "Inverso de Simpson (q = 2)",
+       color = "Hábitat", shape = "Hábitat")
+```
+
+Hay una tendencia (el Spearman entre q0 y q2 es 0.64), pero con mucha dispersión: parcelas de riqueza casi igual difieren en varias veces su diversidad de orden 2.
+
+::: {.callout-caution}
+## La riqueza depende de cuántos árboles contaste
+
+Las parcelas tienen entre 340 y 601 árboles, y contar más árboles casi siempre agrega especies raras. Por eso la riqueza es el número de Hill más sensible al esfuerzo de muestreo, y q = 2 el menos sensible. Comparar con justicia exige rarefacción, el tema de la sesión 9.
+:::
+
+# Taller: tus propias parcelas
+
+Cada estudiante trabaja con 12 de las 50 parcelas, elegidas a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_parcelas <- sort(sample(1:50, 12))
+mis_parcelas
+
+mi_bci <- BCI[mis_parcelas, ]
+mi_bci <- mi_bci[, colSums(mi_bci) > 0]   # quita especies ausentes en tus parcelas
+data.frame(parcela = mis_parcelas,
+           habitat = BCI.env$Habitat[mis_parcelas],
+           arboles = rowSums(mi_bci), row.names = NULL)
+```
+
+**Pregunta 1 (predicción).** Mira solo el hábitat y el número de árboles. ¿Qué parcela tuya esperas que tenga la mayor diferencia entre riqueza y q = 2? ¿Por qué?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Calcula q = 0, 1 y 2 para tus 12 parcelas y ordénalas de mayor a menor con cada orden. ¿Qué parcela cambia más de puesto?
+
+```{r}
+#| label: taller-calculo
+mis_q0 <- apply(mi_bci, 1, hill, q = 0)
+
+# Completa q = 1 y q = 2. Pista: rank(-mis_q0) da el puesto de cada parcela.
+```
+
+> Respuesta:
+
+**Pregunta 3 (comparación).** Busca entre tus parcelas dos cuyos perfiles se crucen y dibújalos. Explica el cruce con las abundancias reales: ¿qué especie domina en cada una y con qué proporción? Si ningún par se cruza, muéstralo y di qué significa.
+
+```{r}
+#| label: taller-perfil
+# Pista: reutiliza perfil() con los números de tus parcelas.
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Imagina que tu auxiliar de campo no registró las especies con un solo árbol en la parcela. Bórralas y recalcula los tres órdenes. ¿Cuál cambia más, en porcentaje? ¿Cuál reportarías si dudas de la identificación de las especies raras?
+
+```{r}
+#| label: taller-sensibilidad
+sin_raras <- mi_bci
+sin_raras[sin_raras == 1] <- 0
+
+# Recalcula aquí y compara, por ejemplo con 100 * (antes - despues) / antes.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Piensa en el bosque, la cuenca o el suelo de tu tesis. ¿Qué especie (o clase de suelo, o unidad) dominaría la muestra? ¿Qué orden *q* responde tu pregunta de investigación y qué dejarías de ver si solo reportas ese?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega comparó la parcela 35 (bosque joven) con la 23 (pantano), una de las más diversas, y concluyó: *"La parcela 35 conserva el 65 % de la diversidad de la parcela 23. El bosque joven ya recuperó dos tercios de su diversidad."*
+
+```{r}
+#| label: analisis-malo
+H <- diversity(BCI[c(23, 35), ])   # índice de Shannon
+round(H, 2)
+round(100 * H[2] / H[1])           # "porcentaje de diversidad conservada"
+```
+
+**Pregunta 6.** Encuentra el error de cálculo, explica en dos o tres frases por qué el 65 % no se sostiene y corrígelo. Después revisa la segunda frase: aunque el porcentaje fuera correcto, ¿permiten estos datos decir que el bosque "recuperó" diversidad?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Orden *q* principal | | | |
+| Reportar $H'$ o número de Hill | | | |
+| Especies con un solo árbol | | | |
+| Comparar parcelas con distinto número de árboles | | | |
+
+# Cierre
+
+- La diversidad no es un número único: depende de cuánto pesan las especies raras, y eso lo decides tú con *q*.
+- Los números de Hill se leen en especies efectivas. Si se pierde la mitad de unas especies igual de abundantes, el número baja a la mitad; $H'$ no hace eso.
+- Si dos perfiles se cruzan, no existe "la más diversa" sin decir el orden.
+- La riqueza es la medida más sensible al esfuerzo de muestreo. La próxima sesión lo resuelve.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu perfil de diversidad y responder una pregunta como estas: ¿qué le pasa a cada orden si duplico los árboles de la especie dominante? ¿Por qué el perfil nunca sube cuando *q* aumenta? ¿Cuándo es una línea horizontal?
+:::
+
+**Próxima sesión (9).** Rarefacción, diversidad beta y gamma, y contribución local de los sitios (LCBD), con `BCI` y el río Doubs.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 8.
+- Chao, A., Chiu, C.-H. y Jost, L. (2014). Unifying species diversity, phylogenetic diversity, functional diversity, and related similarity and differentiation measures through Hill numbers. *Annual Review of Ecology, Evolution, and Systematics* 45: 297–324. <https://doi.org/10.1146/annurev-ecolsys-120213-091540>
+- Condit, R. et al. (2002). Beta-diversity in tropical forest trees. *Science* 295: 666–669. <https://doi.org/10.1126/science.1066854>
+- Jost, L. (2006). Entropy and diversity. *Oikos* 113: 363–375. <https://doi.org/10.1111/j.2006.0030-1299.14714.x>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 6.5.
+- Roswell, M., Dushoff, J. y Winfree, R. (2021). A conceptual guide to measuring species diversity. *Oikos* 130: 321–338. <https://doi.org/10.1111/oik.07202>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```
