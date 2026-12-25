@@ -1,0 +1,466 @@
+---
+title: "¿Los grupos son realmente distintos?"
+subtitle: "Sesión 22 · Análisis inter e intraclases, PERMANOVA y dispersión"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Tienes sitios agrupados por manejo, por estación o por tipo de suelo. ¿Los grupos difieren en su composición, o solo unos son más variables que otros?
+
+**Al terminar podrás:**
+
+1. Hacer una PERMANOVA con `adonis2()` y explicar de dónde sale su F.
+2. Revisar la dispersión con `betadisper()` antes de interpretar una PERMANOVA.
+3. Separar diferencias **entre** grupos y **dentro** de grupos con `bca()` y `wca()` de `ade4`.
+4. Elegir qué se puede permutar según el diseño del muestreo.
+
+**Lecturas.** Principal: Anderson y Walsh (2013), *Ecological Monographs* 83: 557–574. Apoyo: L&L (2012) 11.6; NEwR (2018) 6.3.2.9; TEA (2018) cap. 7; Anderson (2017), *Wiley StatsRef*; Warton, Wright y Wang (2012).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · PERMANOVA a mano, 25 min · Dunas, 30 min · Méaudret, 25 min · Taller 5, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta algún paquete, instálalo una sola vez desde la consola con `install.packages(c("vegan", "ade4", "ggplot2", "ggrepel", "patchwork"))`.
+
+```{r}
+#| label: paquetes
+library(vegan)       # ordenación, permutaciones y casi todo el curso
+library(ade4)        # análisis inter e intraclases
+library(ggplot2)     # gráficos
+library(ggrepel)     # rótulos que no se tapan
+library(patchwork)   # unir gráficos en una figura
+
+theme_set(theme_bw())   # el mismo aspecto para todos los gráficos
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Hasta ahora las variables explicativas eran cantidades: altitud, oxígeno, aluminio. Muchas preguntas de campo son de **grupos**: bosque primario contra secundario, ladera contra terraza, antes contra después.
+
+Comparar grupos con muchas especies a la vez tiene una trampa. Dos grupos pueden diferir de dos maneras:
+
+- en **posición**: sus comunidades promedio son distintas;
+- en **dispersión**: el promedio es el mismo, pero las parcelas de un grupo se parecen poco entre sí.
+
+Las dos son interesantes, pero significan cosas distintas. Una perturbación, por ejemplo, puede volver más heterogéneo un bosque sin cambiar su composición promedio.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en dos tipos de sitio que conozcas (por ejemplo, bosque conservado y potrero abandonado). ¿Esperas que difieran en posición, en dispersión o en ambas? ¿Cuál grupo sería más heterogéneo?
+
+> Respuesta:
+:::
+
+# Intuición: una PERMANOVA con seis parcelas
+
+La PERMANOVA es un análisis de varianza hecho con distancias. La clave es esta: la suma de cuadrados alrededor de un centro se puede calcular **sin conocer el centro**, sumando las distancias al cuadrado entre todos los pares y dividiendo por el número de parcelas.
+
+```{r}
+#| label: juguete
+parcelas <- data.frame(
+  sp1 = c(9, 7, 8, 2, 3, 1),
+  sp2 = c(4, 5, 3, 5, 3, 4),
+  sp3 = c(0, 1, 1, 7, 6, 9),
+  row.names = c("B1", "B2", "B3", "P1", "P2", "P3")
+)
+grupo <- factor(c("Bosque", "Bosque", "Bosque", "Potrero", "Potrero", "Potrero"))
+d <- vegdist(parcelas, method = "bray")
+round(d, 2)
+```
+
+```{r}
+#| label: permanova-a-mano
+D2 <- as.matrix(d)^2
+suma_cuadrados <- function(i) sum(D2[i, i]) / 2 / length(i)   # cada par está dos veces
+
+f_permanova <- function(g) {
+  total  <- suma_cuadrados(seq_along(g))
+  dentro <- sum(sapply(split(seq_along(g), g), suma_cuadrados))
+  entre  <- total - dentro
+  a <- nlevels(g)
+  (entre / (a - 1)) / (dentro / (length(g) - a))
+}
+f_permanova(grupo)
+adonis2(d ~ grupo, permutations = 999, by = "terms")$F[1]   # el mismo valor
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Los dos grupos son clarísimos y F es muy alto. ¿Qué valor p esperas? Ten en cuenta que hay solo 20 maneras de repartir seis parcelas en dos grupos de tres.
+
+> Mi valor p:
+:::
+
+```{r}
+#| label: todas-las-permutaciones
+repartos <- combn(6, 3)   # las 20 maneras de escoger quién es "Bosque"
+f_todas <- apply(repartos, 2, function(i) {
+  f_permanova(factor(ifelse(1:6 %in% i, "Bosque", "Potrero")))
+})
+mean(f_todas >= f_permanova(grupo) - 1e-8)
+```
+
+El valor p es 0.10 (2 de 20) y **no puede ser menor**: con tres parcelas por grupo es imposible llegar a 0.05, por clara que sea la diferencia. Cuenta tus permutaciones posibles antes de ir a campo.
+
+# Manejo de praderas en dunas
+
+`dune` tiene la cobertura de 30 plantas en 20 parcelas de praderas de dunas en Terschelling (Países Bajos), y `dune.env`, su ambiente. El factor `Management` tiene cuatro niveles: `BF` (agricultura biológica), `HF` (agricultura recreativa, *hobby farming*), `NM` (manejo de conservación) y `SF` (agricultura estándar).
+
+```{r}
+#| label: dunas
+data(dune)
+data(dune.env)
+table(dune.env$Management)
+```
+
+## PERMANOVA
+
+```{r}
+#| label: permanova-dunas
+bray <- vegdist(dune, method = "bray")
+set.seed(22)
+adonis2(bray ~ Management, data = dune.env, permutations = 999, by = "terms")
+```
+
+El manejo explica el 34 % de la variación (R² sin ajustar) y el resultado es significativo. Antes de escribir la conclusión, falta una pregunta: ¿posición o dispersión?
+
+## Dispersión
+
+`betadisper()` mide la distancia de cada parcela al centro de su grupo. Es la versión multivariada de la prueba de Levene.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿Qué manejo tendrá las parcelas más distintas entre sí: el estándar o el de conservación?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: dispersion-dunas
+dispersion <- betadisper(bray, dune.env$Management)
+round(tapply(dispersion$distances, dune.env$Management, mean), 2)
+set.seed(22)
+permutest(dispersion, permutations = 999)
+```
+
+```{r}
+#| label: fig-dunas
+#| fig-cap: "Izquierda: PCoA de las dunas (Bray-Curtis); cada parcela unida al centro de su grupo. Derecha: distancia de cada parcela a su centro."
+#| fig-width: 10
+#| fig-height: 4.5
+puntos <- data.frame(scores(dispersion, display = "sites"),
+                     manejo = dune.env$Management,
+                     distancia = dispersion$distances)
+centros <- data.frame(scores(dispersion, display = "centroids"))
+puntos$cx <- centros[as.character(puntos$manejo), 1]
+puntos$cy <- centros[as.character(puntos$manejo), 2]
+
+g1 <- ggplot(puntos, aes(PCoA1, PCoA2, colour = manejo)) +
+  geom_segment(aes(xend = cx, yend = cy), alpha = 0.5) +
+  geom_point(size = 2.5) +
+  geom_point(aes(cx, cy), shape = 4, size = 4, stroke = 1.2) +
+  scale_colour_viridis_d(end = 0.9) +
+  coord_equal() + labs(colour = "Manejo")
+
+g2 <- ggplot(puntos, aes(manejo, distancia, colour = manejo)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, height = 0) +
+  scale_colour_viridis_d(end = 0.9, guide = "none") +
+  labs(x = "Manejo", y = "Distancia al centro del grupo")
+
+g1 + g2 + plot_layout(widths = c(3, 2), guides = "collect")
+```
+
+La prueba de dispersión no es significativa, pero **eso no demuestra que las dispersiones sean iguales**: hay grupos de solo 3 y 5 parcelas, y las distancias promedio van de 0.22 (`BF`) a 0.45 (`NM`). La conclusión prudente es: la composición difiere entre manejos, en el gráfico los centros de `NM` y `SF` se apartan de los demás (`BF` y `HF` casi coinciden), y las parcelas de conservación parecen más heterogéneas entre sí.
+
+## El orden importa
+
+Con dos o más variables y datos no balanceados, `by = "terms"` las agrega en el orden en que las escribes. `by = "margin"` prueba cada una después de todas las demás.
+
+```{r}
+#| label: orden
+tabla <- function(formula, by) {
+  set.seed(22)
+  r <- adonis2(formula, data = dune.env, permutations = 999, by = by)
+  r[c("A1", "Management"), c("R2", "Pr(>F)")]
+}
+cbind(A1_primero     = tabla(bray ~ A1 + Management, "terms"),
+      manejo_primero = tabla(bray ~ Management + A1, "terms"),
+      marginal       = tabla(bray ~ A1 + Management, "margin"))
+```
+
+`A1` es el espesor del horizonte A del suelo. Explica 17 % si entra primero y 10 % si entra después del manejo, porque los dos están relacionados.
+
+::: {.callout-caution}
+## Escribe siempre el argumento `by`
+
+El valor por defecto de `by` en `adonis2()` cambió entre versiones de `vegan`: en unas prueba cada término y en las más recientes prueba todo el modelo junto. Si lo escribes, tu análisis da lo mismo en cualquier computador.
+:::
+
+# Un arroyo contaminado: entre y dentro de grupos
+
+La PERMANOVA responde sí o no. Para ver **en qué** difieren los grupos usamos el análisis interclases (`bca`), y para ver qué queda **al quitar** esas diferencias, el intraclases (`wca`).
+
+`meaudret` tiene 9 variables del agua en 5 sitios de un arroyo de los Prealpes franceses, medidas en 4 estaciones. Entre los sitios S1 y S2 está el pueblo turístico de Autrans, que vierte sus aguas residuales (TEA, cap. 7).
+
+```{r}
+#| label: meaudret
+data(meaudret)
+agua <- meaudret$env
+diseno <- meaudret$design
+table(diseno$site, diseno$season)
+names(agua)
+```
+
+Hay **dos fuentes de variación mezcladas**: la estación (temperatura, caudal) y el sitio (contaminación).
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+¿En qué variables se notará más la diferencia entre estaciones? ¿Y entre sitios?
+
+> Estaciones:
+>
+> Sitios:
+:::
+
+## Interclases: ¿qué separa a las estaciones?
+
+Partimos de una PCA normada (sesión 14). El análisis interclases es la PCA de los **promedios de cada grupo**.
+
+```{r}
+#| label: bca
+pca_agua <- dudi.pca(agua, scannf = FALSE, nf = 3)
+entre_estaciones <- bca(pca_agua, diseno$season, scannf = FALSE, nf = 2)
+dentro_estaciones <- wca(pca_agua, diseno$season, scannf = FALSE, nf = 2)
+
+round(c(entre = entre_estaciones$ratio, dentro = dentro_estaciones$ratio), 2)
+set.seed(22)
+randtest(entre_estaciones, nrepet = 999)
+```
+
+Las dos proporciones suman 1: el 37 % de la variación del agua es diferencia entre estaciones y el 63 % es diferencia entre sitios de una misma estación.
+
+## Intraclases: el arroyo sin las estaciones
+
+El intraclases centra cada estación en cero. Lo que queda es el patrón de los sitios.
+
+```{r}
+#| label: fig-bca-wca
+#| fig-cap: "Arriba, interclases: posición de cada muestra y variables que separan las estaciones. Abajo, intraclases: recorrido de S1 a S5 en cada estación, una vez retirado el efecto estacional."
+#| fig-width: 10
+#| fig-height: 9
+estacion_es <- c(spring = "Primavera", summer = "Verano", autumn = "Otoño", winter = "Invierno")
+estacion <- factor(estacion_es[as.character(diseno$season)], levels = estacion_es)
+
+dibujar_sitios <- function(coord, titulo) {
+  t <- data.frame(x = coord[, 1], y = coord[, 2], estacion, sitio = diseno$site)
+  ggplot(t, aes(x, y, colour = estacion)) +
+    geom_hline(yintercept = 0, colour = "grey80") +
+    geom_vline(xintercept = 0, colour = "grey80") +
+    geom_path(alpha = 0.5) +
+    geom_point(size = 2.5) +
+    geom_text_repel(aes(label = sitio), size = 3, show.legend = FALSE) +
+    scale_colour_viridis_d(end = 0.9) +
+    labs(x = "Eje 1", y = "Eje 2", colour = "Estación", title = titulo)
+}
+dibujar_variables <- function(coord) {
+  t <- data.frame(x = coord[, 1], y = coord[, 2], nombre = rownames(coord))
+  ggplot(t, aes(x, y)) +
+    geom_hline(yintercept = 0, colour = "grey80") +
+    geom_vline(xintercept = 0, colour = "grey80") +
+    geom_segment(aes(x = 0, y = 0, xend = x, yend = y),
+                 arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+    geom_text_repel(aes(label = nombre), colour = "firebrick") +
+    coord_equal(xlim = c(-1, 1), ylim = c(-1, 1)) +
+    labs(x = "Eje 1", y = "Eje 2", title = "Variables")
+}
+(dibujar_sitios(entre_estaciones$ls, "Interclases (entre estaciones)") +
+   dibujar_variables(entre_estaciones$co)) /
+  (dibujar_sitios(dentro_estaciones$li, "Intraclases (dentro de estaciones)") +
+     dibujar_variables(dentro_estaciones$co)) +
+  plot_layout(guides = "collect")
+```
+
+Arriba, la temperatura domina un eje y el otro opone el caudal a la conductividad y los nutrientes: con poca agua, todo se concentra. Abajo, el primer eje (74 % de la variación intraclases) es **contaminación**: demanda de oxígeno, oxidabilidad, amonio y fosfato. El sitio S2, justo después del pueblo, es el más afectado o casi en las cuatro estaciones, y hacia S5 el arroyo se recupera. En otoño, con poco caudal, el golpe es mayor; en invierno, con mucho caudal, casi se diluye.
+
+## ¿Qué se puede barajar?
+
+Las 20 muestras no son independientes: son los mismos cinco sitios visitados cuatro veces. Para probar diferencias entre sitios hay que barajar **solo dentro de cada estación**. En `vegan` eso se indica con bloques.
+
+```{r}
+#| label: bloques
+d_agua <- dist(scale(agua))
+set.seed(22)
+libre <- adonis2(d_agua ~ site, data = diseno, permutations = 999, by = "terms")
+bloques <- how(nperm = 999, blocks = diseno$season)
+set.seed(22)
+con_bloques <- adonis2(d_agua ~ site, data = diseno, permutations = bloques, by = "terms")
+
+c(p_libre = libre$`Pr(>F)`[1], p_con_bloques = con_bloques$`Pr(>F)`[1])
+```
+
+El F es el mismo; cambia con qué se compara. Barajar dentro de bloques respeta el diseño y, en este caso, detecta mejor el efecto del sitio porque no lo mezcla con las estaciones. En otros diseños ocurre lo contrario: barajar libremente parcelas agrupadas (varias por finca, por ejemplo) da significancias falsas.
+
+# Taller 5: tus parcelas y tus variables
+
+Tu número de documento retira tres parcelas de `dune` (una de `HF`, una de `NM` y una de `SF`) y elige seis de las nueve variables de `meaudret`.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+fuera <- sapply(c("HF", "NM", "SF"), function(m) sample(which(dune.env$Management == m), 1))
+mi_dune <- dune[-fuera, ]
+mi_dune <- mi_dune[, colSums(mi_dune) > 0]
+mi_dune_env <- dune.env[-fuera, ]
+
+mis_variables <- sort(sample(names(agua), 6))
+
+rownames(dune)[fuera]        # parcelas que salieron
+table(mi_dune_env$Management)
+mis_variables
+```
+
+**Pregunta 1 (predicción).** ¿Qué par de manejos esperas que sea el más distinto en composición? ¿Cuál será el más heterogéneo? Justifica con lo que sabes de praderas, no con los resultados de arriba.
+
+> Respuesta:
+
+**Pregunta 2 (PERMANOVA y dispersión).** Haz las dos pruebas con tu subconjunto y el gráfico de la PCoA. Escribe la conclusión en dos frases que mencionen posición **y** dispersión.
+
+```{r}
+#| label: taller-permanova
+# mi_bray <- vegdist(mi_dune, method = "bray")
+# adonis2(mi_bray ~ Management, data = mi_dune_env, by = "terms")
+# betadisper(...)
+```
+
+> Respuesta:
+
+**Pregunta 3 (sensibilidad).** Repite la PERMANOVA con presencia-ausencia (`vegdist(mi_dune, method = "jaccard", binary = TRUE)`). ¿Sube o baja el R²? ¿Qué te dice eso: los manejos cambian **qué** especies hay o **cuánto** hay de ellas?
+
+> Respuesta:
+
+**Pregunta 4 (inter e intraclases).** Con tus seis variables de `meaudret`, haz el análisis **entre sitios** (no entre estaciones) y su complemento intraclases. ¿Qué muestra ahora el intraclases? ¿Se sigue viendo la contaminación de S2 con las variables que te tocaron?
+
+```{r}
+#| label: taller-meaudret
+# mi_pca <- dudi.pca(agua[, mis_variables], scannf = FALSE, nf = 3)
+# bca(mi_pca, diseno$site, scannf = FALSE, nf = 2)
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Describe el muestreo de tu tesis: ¿qué es una unidad independiente? ¿Qué se puede barajar y qué no? ¿Cuál es el menor valor p posible con tus grupos?
+
+> Respuesta:
+
+::: {.callout-important}
+## Entrega
+
+Este taller es el **Taller 5** (los seis talleres suman el 20 % de la nota). Se evalúan el uso de la técnica (40 %), la interpretación ecológica (40 %) y la reproducibilidad (20 %). Incluye las predicciones, la bitácora y el anexo de IA.
+:::
+
+# Un análisis con errores
+
+Un colega comparó el suelo de 24 parcelas de bosque con 6 de una zona de deslizamientos y concluyó: *"El suelo de los deslizamientos es distinto al del bosque (PERMANOVA, p < 0.05): los deslizamientos desplazan las propiedades del suelo."*
+
+```{r}
+#| label: analisis-malo
+simular_suelos <- function() {
+  # Cinco variables estandarizadas. Los dos grupos tienen el MISMO promedio verdadero (0).
+  bosque       <- matrix(rnorm(24 * 5, mean = 0, sd = 1), ncol = 5)
+  deslizamiento <- matrix(rnorm(6 * 5, mean = 0, sd = 3), ncol = 5)
+  rbind(bosque, deslizamiento)
+}
+zona <- factor(rep(c("Bosque", "Deslizamiento"), c(24, 6)))
+
+set.seed(3)
+suelos <- simular_suelos()
+adonis2(dist(suelos) ~ zona, permutations = 999, by = "terms")
+```
+
+**Pregunta 6.** Lee cómo se generaron los datos: el promedio verdadero de los dos grupos es el mismo. Entonces, ¿qué detectó la PERMANOVA? Haz la prueba y el gráfico que faltan, y corrige la conclusión. Luego repite la simulación 200 veces con la misma función: ¿en qué porcentaje de las veces sale p ≤ 0.05? ¿Qué pasa si los dos grupos tienen 15 parcelas? Relaciónalo con Anderson y Walsh (2013).
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida.
+# Pista para la simulación (con 199 permutaciones tarda pocos segundos):
+# p <- replicate(200, adonis2(dist(simular_suelos()) ~ zona,
+#                             permutations = 199, by = "terms")$`Pr(>F)`[1])
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Distancia | | | |
+| Prueba por términos o marginal | | | |
+| Esquema de permutación (libre o en bloques) | | | |
+| Qué concluyo si la dispersión difiere | | | |
+| Clase usada en el inter e intraclases | | | |
+
+# Cierre
+
+- La PERMANOVA compara variación entre grupos y dentro de grupos usando distancias. Su valor p depende de cuántas permutaciones permite el diseño.
+- Un resultado significativo puede deberse a posición, a dispersión o a ambas. `betadisper()` y el gráfico van siempre al lado, sobre todo con grupos de distinto tamaño.
+- El análisis interclases muestra qué separa los grupos; el intraclases retira esa diferencia para ver lo demás.
+- Se baraja lo que el diseño permite barajar.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para responder una pregunta como estas: señala en tu PCoA qué es posición y qué es dispersión; ¿qué cambiaría si el factor entra de segundo en la fórmula? ¿Por qué no se pueden barajar todas las muestras de `meaudret`?
+:::
+
+**Próxima sesión (23).** Análisis simétricos (co-inercia y Procrustes) y rasgos de especies (RLQ y cuarta esquina).
+
+## Referencias {.unnumbered}
+
+- Anderson, M. J. (2017). Permutational multivariate analysis of variance (PERMANOVA). *Wiley StatsRef: Statistics Reference Online*. <https://doi.org/10.1002/9781118445112.stat07841>
+- Anderson, M. J. y Walsh, D. C. I. (2013). PERMANOVA, ANOSIM, and the Mantel test in the face of heterogeneous dispersions: What null hypothesis are you testing? *Ecological Monographs* 83: 557–574. <https://doi.org/10.1890/12-2010.1>
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 6.
+- Pegaz-Maucet, D. (1980). *Impact d'une perturbation d'origine organique sur la dérive des macro-invertébrés benthiques d'un cours d'eau*. Tesis, Université Lyon 1.
+- Thioulouse, J. et al. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Cap. 7.
+- Warton, D. I., Wright, S. T. y Wang, Y. (2012). Distance-based multivariate analyses confound location and dispersion effects. *Methods in Ecology and Evolution* 3: 89–101. <https://doi.org/10.1111/j.2041-210X.2011.00127.x>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

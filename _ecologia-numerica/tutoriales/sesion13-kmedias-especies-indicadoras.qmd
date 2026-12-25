@@ -1,0 +1,493 @@
+---
+title: "¿Qué peces delatan en qué parte del río estás?"
+subtitle: "Sesión 13 · k-medias, PAM, número de grupos y especies indicadoras"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si ya tienes grupos de sitios, ¿qué especie te avisaría, con solo verla, en cuál estás?
+
+**Al terminar podrás:**
+
+1. Explicar cómo k-medias forma grupos y por qué hay que repetirlo muchas veces.
+2. Comparar k-medias con PAM y justificar un número de grupos con más de un criterio.
+3. Calcular especies indicadoras (IndVal) y reconocer cuándo su valor *p* es circular.
+
+**Lecturas.** Principal: De Cáceres, Legendre y Moretti (2010), *Oikos* 119: 1674–1684. Apoyo: L&L (2012) 8.8 y 8.12 a 8.14; NEwR (2018) 4.8, 4.9 y 4.11.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · k-medias a mano, 20 min · Doubs: grupos, 30 min · Especies indicadoras, 25 min · Taller 3, 30 min · Cierre, 5 min.
+
+**Entrega.** El taller de la sección 6 es el **Taller 3** del curso.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+# Si te falta alguno: install.packages(c("vegan", "cluster", "indicspecies", "ggplot2"))
+library(vegan)          # transformación de Hellinger
+library(cluster)        # PAM y silueta
+library(indicspecies)   # especies indicadoras
+library(ggplot2)        # gráficos
+
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de sitios en la sección 6, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Un guardabosques no lleva un laboratorio en el bolsillo, pero sabe leer señales: cierta palma anuncia suelo inundado, cierto helecho, un incendio viejo. Una **especie indicadora** es eso: una especie que aparece en un tipo de sitio y casi nunca en los demás.
+
+Para encontrarlas hacen falta dos pasos: formar grupos de sitios y medir qué tan ligada está cada especie a cada grupo. En la sesión 12 formamos grupos paso a paso. Hoy le decimos al algoritmo **cuántos** queremos y él busca la mejor repartición.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+En el Doubs hay una cabecera fría, una parte media, una parte baja rica en especies y un tramo contaminado. ¿Cuál tendrá más especies indicadoras? ¿Alguno podría no tener ninguna?
+
+> Mi predicción:
+:::
+
+# k-medias a mano
+
+## El algoritmo en cuatro frases
+
+1. Elige *k* centros al azar.
+2. Asigna cada sitio al centro más cercano.
+3. Mueve cada centro al promedio de sus sitios.
+4. Repite 2 y 3 hasta que nada cambie.
+
+Lo que se minimiza es la **suma de cuadrados interna**: las distancias al cuadrado de cada sitio a su centro.
+
+## El mismo dato, dos respuestas
+
+Cuatro parcelas en las esquinas de un rectángulo. A simple vista hay un par a la izquierda y otro a la derecha.
+
+```{r}
+#| label: juguete
+parcelas <- data.frame(x = c(0, 0, 4, 4), y = c(0, 1, 0, 1),
+                       row.names = c("A", "B", "C", "D"))
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Hazlo en papel. Si los centros iniciales son (2, 0) y (2, 1), ¿a qué centro se asigna cada parcela? ¿Se moverán los centros después?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: juguete-kmeans
+inicio_malo  <- rbind(c(2, 0), c(2, 1))
+inicio_bueno <- rbind(c(0, 0), c(4, 0))
+
+malo  <- kmeans(parcelas, centers = inicio_malo,  algorithm = "Lloyd")
+bueno <- kmeans(parcelas, centers = inicio_bueno, algorithm = "Lloyd")
+
+rbind(malo = malo$cluster, bueno = bueno$cluster)
+c(malo = malo$tot.withinss, bueno = bueno$tot.withinss)
+```
+
+```{r}
+#| label: fig-juguete
+#| fig-cap: "Dos soluciones de k-medias para las mismas cuatro parcelas. Las cruces son los centros finales."
+#| fig-width: 8
+#| fig-height: 2.8
+puntos <- rbind(
+  data.frame(parcelas, nombre = rownames(parcelas), grupo = factor(malo$cluster),
+             inicio = "Inicio malo (SC = 16)"),
+  data.frame(parcelas, nombre = rownames(parcelas), grupo = factor(bueno$cluster),
+             inicio = "Inicio bueno (SC = 1)"))
+centros <- rbind(
+  data.frame(malo$centers,  inicio = "Inicio malo (SC = 16)"),
+  data.frame(bueno$centers, inicio = "Inicio bueno (SC = 1)"))
+
+ggplot(puntos, aes(x, y)) +
+  geom_point(aes(color = grupo, shape = grupo), size = 4) +
+  geom_text(aes(label = nombre), nudge_x = 0.25) +
+  geom_point(data = centros, shape = 4, size = 4) +
+  facet_wrap(~inicio) +
+  scale_color_viridis_d(end = 0.7) +
+  expand_limits(y = c(-0.3, 1.3)) +
+  labs(color = "Grupo", shape = "Grupo")
+```
+
+Con el inicio malo, el algoritmo queda atrapado: ningún cambio pequeño mejora, aunque exista una solución 16 veces mejor. Es un **mínimo local**. La solución práctica es empezar muchas veces desde puntos distintos y quedarse con la mejor; en R, `nstart = 100`.
+
+# Los grupos del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+localidades <- leer("localidades.csv")
+
+peces <- peces[rowSums(peces) > 0, ]        # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+localidades <- localidades[rownames(peces), ]
+
+Y <- decostand(peces, method = "hellinger")   # apta para k-medias con especies
+d_hel <- dist(Y)
+```
+
+k-medias usa distancia Euclidiana por dentro. Por eso le damos los datos transformados con Hellinger (sesión 10) y no las abundancias crudas.
+
+## ¿Cuánto importa el inicio?
+
+```{r}
+#| label: fig-inicios
+#| fig-cap: "Suma de cuadrados interna de 200 corridas con un solo inicio cada una (k = 4). La línea marca la mejor solución con nstart = 100."
+#| fig-width: 8
+#| fig-height: 4
+una_corrida <- sapply(1:200, function(i) {
+  set.seed(i)
+  kmeans(Y, centers = 4, nstart = 1)$tot.withinss
+})
+set.seed(13)
+km4 <- kmeans(Y, centers = 4, nstart = 100)
+
+ggplot(data.frame(sc = una_corrida), aes(sc)) +
+  geom_histogram(binwidth = 0.05, fill = viridisLite::viridis(1, begin = 0.35)) +
+  geom_vline(xintercept = km4$tot.withinss, linetype = "dashed", color = "firebrick") +
+  labs(x = "Suma de cuadrados interna", y = "Número de corridas")
+```
+
+```{r}
+#| label: proporcion-optimo
+mean(una_corrida < km4$tot.withinss + 0.001)
+```
+
+Con un solo inicio, solo una de cada tres corridas encuentra la mejor solución. Las demás devuelven otros grupos, sin ninguna advertencia.
+
+## ¿Cuántos grupos?
+
+La suma de cuadrados **siempre** baja al aumentar *k*; con 29 grupos es cero. No sirve sola para elegir. Usamos dos criterios que castigan los grupos de más: la silueta (sesión 12) y Calinski-Harabasz, que compara la variación entre grupos con la variación dentro. En ambos, más alto es mejor.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+¿Los dos criterios escogerán el mismo número de grupos? ¿Cuál crees que será?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-criterios
+#| fig-cap: "Tres medidas según el número de grupos. La suma de cuadrados baja siempre; las otras dos tienen un máximo."
+#| fig-width: 9
+#| fig-height: 3.6
+n <- nrow(Y)
+criterios <- data.frame()
+for (k in 2:8) {
+  set.seed(13)
+  km <- kmeans(Y, centers = k, nstart = 100)
+  ch <- (km$betweenss / (k - 1)) / (km$tot.withinss / (n - k))
+  si <- mean(silhouette(km$cluster, d_hel)[, "sil_width"])
+  criterios <- rbind(criterios, data.frame(
+    k = k, medida = c("Suma de cuadrados interna", "Calinski-Harabasz", "Silueta"),
+    valor = c(km$tot.withinss, ch, si)))
+}
+ggplot(criterios, aes(k, valor)) +
+  geom_line(color = "grey60") +
+  geom_point(size = 2.5, color = viridisLite::viridis(1, begin = 0.35)) +
+  facet_wrap(~medida, scales = "free_y") +
+  labs(x = "Número de grupos (k)", y = NULL)
+```
+
+Los dos criterios prefieren k = 2: río arriba y río abajo. Es una respuesta correcta y poco útil, porque ya la sabíamos. Elegimos k = 4 porque separa la parte alta en dos y deja el tramo contaminado como grupo propio, que es lo que nos interesa para el manejo. Tiene un costo y hay que decirlo: la silueta baja de 0.38 a 0.31, la más baja de la figura (el eje no empieza en cero, así que la caída se ve más grande de lo que es). Los criterios **informan** la decisión; no la toman. Si tu pregunta fuera otra, k = 2 sería una mejor elección.
+
+```{r}
+#| label: grupos-km
+# Los números que da kmeans() son arbitrarios: los renombramos en orden río abajo
+grupo <- match(km4$cluster, unique(km4$cluster))
+names(grupo) <- rownames(peces)
+split(names(grupo), grupo)
+```
+
+## PAM: el centro es un sitio real
+
+En k-medias el centro es un promedio, un sitio que no existe. PAM (*partitioning around medoids*) escoge como centro un sitio de verdad, el **medoide**. Además acepta cualquier matriz de distancias (Bray-Curtis, Gower) y es menos sensible a sitios extremos.
+
+```{r}
+#| label: pam
+pam4 <- pam(d_hel, k = 4, diss = TRUE)
+pam4$medoids                                  # un sitio representativo por grupo
+table(kmedias = grupo, PAM = pam4$clustering)
+```
+
+Los dos métodos coinciden en la parte baja y en el tramo contaminado, y difieren en dos sitios de transición, el 15 y el 17. Que un sitio cambie de grupo según el método no es una falla: te dice que está en una frontera.
+
+Los medoides tienen un uso práctico: si solo puedes monitorear cuatro puntos del río, son buenos candidatos.
+
+## ¿Los grupos tienen sentido ambiental?
+
+```{r}
+#| label: fig-ambiente
+#| fig-cap: "Variables ambientales por grupo de k-medias. Los grupos se formaron solo con peces."
+#| fig-width: 9
+#| fig-height: 5.5
+variables <- c(alt = "Altitud (m)", oxy = "Oxígeno disuelto (mg/L)",
+               bdo = "Demanda biológica de O2 (mg/L)", nit = "Nitrato (mg/L)")
+largo <- data.frame()
+for (v in names(variables)) {
+  largo <- rbind(largo, data.frame(grupo = factor(grupo), sitio = rownames(ambiente),
+                                   variable = variables[v], valor = ambiente[[v]]))
+}
+ggplot(largo, aes(grupo, valor, fill = grupo)) +
+  geom_boxplot(alpha = 0.6, outlier.shape = NA) +
+  geom_jitter(width = 0.12, height = 0, size = 1.5) +
+  facet_wrap(~variable, scales = "free_y") +
+  scale_fill_viridis_d(end = 0.9, guide = "none") +
+  labs(x = "Grupo", y = NULL)
+```
+
+El grupo 4 tiene poco oxígeno y mucha materia orgánica en descomposición. Como el ambiente **no** participó en formar los grupos, esta comparación sí aporta evidencia independiente. Guarda esa idea: la necesitarás en la sección 7.
+
+# Especies indicadoras
+
+## IndVal con un ejemplo de juguete
+
+Dufrêne y Legendre (1997) piden dos cosas a una buena indicadora de un grupo:
+
+- **Especificidad (A):** que casi todos sus individuos estén en ese grupo.
+- **Fidelidad (B):** que aparezca en casi todos los sitios del grupo.
+
+El valor indicador es $\text{IndVal} = A \times B$. El paquete `indicspecies` reporta su raíz cuadrada.
+
+```{r}
+#| label: juguete-indval
+tipo <- rep(c("bosque", "potrero"), each = 4)
+especies <- data.frame(
+  fiel       = c(5, 4, 6, 5,  0, 0, 0, 0),   # solo en bosque, en todos
+  rara       = c(9, 0, 0, 0,  0, 0, 0, 0),   # solo en bosque, en uno
+  oportunista = c(5, 6, 4, 5,  5, 4, 6, 5)   # en todas partes
+)
+indval <- function(x, grupos, g) {
+  medias <- tapply(x, grupos, mean)
+  A <- medias[[g]] / sum(medias)
+  B <- mean(x[grupos == g] > 0)
+  c(A = A, B = B, IndVal = A * B)
+}
+t(sapply(especies, indval, grupos = tipo, g = "bosque"))
+```
+
+La especie rara es exclusiva del bosque (A = 1), pero en tres de cada cuatro bosques no la verías. La oportunista está siempre (B = 1) y no te dice dónde estás. Solo la primera sirve.
+
+## Indicadoras del Doubs
+
+```{r}
+#| label: indval-doubs
+set.seed(13)
+iv <- multipatt(peces, grupo, func = "IndVal.g", duleg = TRUE,
+                control = how(nperm = 999))
+
+resultado <- data.frame(grupo = iv$sign$index, IndVal = round(iv$sign$stat, 2),
+                        p = iv$sign$p.value,
+                        p_holm = p.adjust(iv$sign$p.value, "holm"),
+                        row.names = rownames(iv$sign))
+resultado <- resultado[order(resultado$grupo, -resultado$IndVal), ]
+resultado[resultado$p_holm < 0.05, ]
+```
+
+```{r}
+#| label: fig-indval
+#| fig-cap: "Abundancia de cuatro especies a lo largo del río, con el grupo de cada sitio."
+#| fig-width: 9
+#| fig-height: 5
+elegidas <- c(Satr = "Trucha (Satr)", Neba = "Lobo de río (Neba)",
+              Rham = "Rhodeus amarus (Rham)", Ruru = "Rutilo (Ruru)")
+largo_sp <- data.frame()
+for (s in names(elegidas)) {
+  largo_sp <- rbind(largo_sp, data.frame(das = ambiente$das, grupo = factor(grupo),
+                                         especie = elegidas[s], abundancia = peces[[s]]))
+}
+ggplot(largo_sp, aes(das, abundancia)) +
+  geom_line(color = "grey75") +
+  geom_point(aes(color = grupo, shape = grupo), size = 2.5) +
+  facet_wrap(~especie) +
+  scale_color_viridis_d(end = 0.85) +
+  scale_shape_manual(values = c(16, 17, 15, 18)) +
+  labs(x = "Distancia a la fuente (km)", y = "Abundancia (clases de 0 a 5)",
+       color = "Grupo", shape = "Grupo")
+```
+
+Tres lecturas:
+
+- La trucha indica el grupo 1: aguas altas, frías y con mucho oxígeno.
+- Casi todas las indicadoras son del grupo 3, la parte baja y rica en especies.
+- El **grupo 4 no tiene ninguna**. El tramo contaminado no tiene peces propios: tiene los que aguantan, y esos también viven en otras partes. Se reconoce por lo que **falta**, y una lista de indicadoras no muestra ausencias.
+
+::: {.callout-tip}
+## Una especie puede indicar varios grupos
+
+Si una especie vive en la parte media y en la baja, obligarla a escoger un solo grupo la hace ver como mala indicadora. De Cáceres et al. (2010) proponen probar también combinaciones de grupos. Repite el análisis con `duleg = FALSE` y mira qué especies cambian.
+:::
+
+# Taller 3: tu propio tramo del río
+
+Cada estudiante trabaja con 20 de los 29 sitios con peces, elegidos a partir de su número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 20)))
+mis_sitios
+
+mis_peces <- peces[as.character(mis_sitios), ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+```
+
+**Pregunta 1 (predicción).** Mira `mis_sitios`. ¿Cuántos sitios del tramo contaminado (23 a 25) te tocaron? ¿Alcanzan para formar un grupo propio? Escribe cuántos grupos esperas y por qué.
+
+> Respuesta:
+
+**Pregunta 2 (grupos).** Aplica k-medias con *k* de 2 a 6 y calcula la silueta y Calinski-Harabasz. Elige *k* y defiéndelo con un argumento estadístico y uno ecológico.
+
+```{r}
+#| label: taller-grupos
+mi_Y <- decostand(mis_peces, method = "hellinger")
+
+# Completa aquí. No olvides set.seed() y nstart = 100.
+```
+
+> Respuesta:
+
+**Pregunta 3 (comparación).** Repite con PAM y el mismo *k*. ¿Qué sitios cambian de grupo? ¿Cuáles son tus medoides y los propondrías como puntos de monitoreo?
+
+```{r}
+#| label: taller-pam
+# Completa aquí.
+```
+
+> Respuesta:
+
+**Pregunta 4 (indicadoras y sensibilidad).** Calcula las especies indicadoras de tus grupos con *k* y con *k* + 1. ¿Qué especies siguen siendo indicadoras y cuáles dejan de serlo? ¿Cuál llevarías a una guía de campo?
+
+```{r}
+#| label: taller-indval
+# Completa aquí con multipatt().
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Nombra una especie, un color de suelo o una forma del terreno que uses como indicador en tu zona de estudio. Evalúala con A y B: ¿es específica, es fiel o ambas? ¿Cómo lo comprobarías con datos?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega agrupó sitios con los peces, buscó especies indicadoras con los mismos peces y concluyó: *"Más de la mitad de las especies son indicadoras significativas (p < 0.05). Esto demuestra que los cuatro grupos son reales."*
+
+Para revisar su lógica, aplicamos **el mismo procedimiento** a datos barajados, donde sabemos que no hay grupos:
+
+```{r}
+#| label: analisis-malo
+colega <- function(tabla) {
+  g <- kmeans(decostand(tabla, method = "hellinger"), centers = 4, nstart = 100)$cluster
+  p <- multipatt(tabla, g, func = "IndVal.g", duleg = TRUE,
+                 control = how(nperm = 999))$sign$p.value
+  sum(p < 0.05, na.rm = TRUE)          # número de "indicadoras significativas"
+}
+
+set.seed(13)
+barajados <- as.data.frame(apply(peces, 2, sample))   # cada especie, al azar
+barajados <- barajados[rowSums(barajados) > 0, ]
+
+c(rio = colega(peces), barajados = colega(barajados), esperadas_por_azar = 0.05 * 27)
+```
+
+**Pregunta 6.** Sin grupos reales, deberían salir una o dos especies "significativas" por azar. Explica en tres o cuatro frases por qué salen más, qué está mal en el razonamiento del colega y qué comparación **sí** daría evidencia independiente sobre los grupos (pista: sección 4.4). ¿Para qué sirve entonces el IndVal en este caso?
+
+```{r}
+#| label: analisis-corregido
+# Tu evidencia alternativa:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Transformación previa | | | |
+| k-medias o PAM | | | |
+| Número de inicios (`nstart`) y semilla | | | |
+| Número de grupos | | | |
+| Corrección de los valores *p* del IndVal | | | |
+
+# Cierre
+
+- k-medias puede quedarse en una mala solución sin avisar. Usa siempre muchos inicios y una semilla.
+- La suma de cuadrados siempre baja con más grupos. Para elegir *k*, combina criterios estadísticos con una razón ecológica escrita.
+- PAM da sitios representativos reales y acepta cualquier distancia.
+- Una buena indicadora es específica y fiel. Un grupo sin indicadoras, como el tramo contaminado, también es un resultado.
+- Los valores *p* del IndVal no validan los grupos si las mismas especies los formaron.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tus grupos y responder una pregunta como estas: ¿qué cambia si corres k-medias sin `nstart`? ¿Por qué una especie exclusiva de un grupo puede tener IndVal bajo? ¿Qué harías con un sitio que k-medias y PAM ubican en grupos distintos?
+:::
+
+**Próxima sesión (14).** Ordenación: PCA normado sobre variables ambientales y análisis para variables mixtas.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 4.
+- De Cáceres, M., Legendre, P. y Moretti, M. (2010). Improving indicator species analysis by combining groups of sites. *Oikos* 119: 1674–1684. <https://doi.org/10.1111/j.1600-0706.2010.18334.x>
+- Dufrêne, M. y Legendre, P. (1997). Species assemblages and indicator species: the need for a flexible asymmetrical approach. *Ecological Monographs* 67: 345–366.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 8.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

@@ -1,0 +1,535 @@
+---
+title: "¿Cuántos gradientes tiene un río?"
+subtitle: "Sesión 14 · PCA normado, ACM y Hill-Smith para variables ambientales"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Medimos once variables en cada sitio de un río. ¿Son once historias distintas o dos o tres contadas muchas veces?
+
+**Al terminar podrás:**
+
+1. Explicar por qué un PCA sobre variables con unidades distintas exige estandarizar, y qué pasa si no se hace.
+2. Calcular un PCA normado con `ade4` y leer sus valores propios, su círculo de correlaciones y su mapa de sitios.
+3. Elegir entre PCA normado, ACM y Hill-Smith según el tipo de variables, y defender la elección por escrito.
+
+**Lecturas.** Principal: NEwR (2018) 5.3 y 5.4.5. Apoyo: L&L (2012) 9.1; Thioulouse et al. (2018) cap. 5; Greenacre y Primicerio (2013).
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con cinco sitios, 20 min · PCA del Doubs, 35 min · ACM y Hill-Smith, 25 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta un paquete, instálalo una sola vez con `install.packages("ggrepel")`.
+
+```{r}
+#| label: paquetes
+library(ade4)      # dudi.pca, dudi.acm, dudi.hillsmith
+library(vegan)     # datos dune.env
+library(ggplot2)
+library(ggrepel)   # etiquetas que no se enciman
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En la sesión 10 comparamos sitios por sus peces. Hoy los comparamos por su **ambiente**: distancia a la fuente, altitud, pendiente, caudal, pH, dureza, fosfato, nitrato, amonio, oxígeno y demanda biológica de oxígeno.
+
+No podemos dibujar once ejes. Pero muchas de esas variables cambian juntas: río abajo hay más caudal, menos altitud y menos pendiente. El análisis de componentes principales (PCA) aprovecha esa redundancia. Busca un eje nuevo, combinación de las variables originales, en el que los sitios queden lo más **dispersos** posible; luego un segundo eje, perpendicular al primero, que recoja la mayor parte de lo que falta, y así sucesivamente.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Lee otra vez las once variables. ¿Cuáles crees que cuentan la misma historia? Agrúpalas en dos o tres grupos y ponle un nombre ecológico a cada uno.
+
+> Mi predicción:
+:::
+
+# Intuición con cinco sitios y dos variables
+
+```{r}
+#| label: juguete
+juguete <- data.frame(
+  altitud_m = c(900, 700, 500, 400, 200),
+  pH        = c(7.2, 7.9, 7.4, 8.1, 7.8),
+  row.names = c("A", "B", "C", "D", "E")
+)
+juguete
+```
+
+El PCA reparte la **varianza total** entre los ejes. Hagámoslo dos veces: con la altitud en metros y con la misma altitud en kilómetros. Los sitios no se han movido de la montaña.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+¿Debería cambiar el primer eje por escribir 0.9 km en vez de 900 m? ¿Y crees que cambia?
+
+> Debería:
+>
+> Creo que:
+:::
+
+```{r}
+#| label: juguete-unidades
+en_km <- transform(juguete, altitud_m = altitud_m / 1000)
+names(en_km)[1] <- "altitud_km"
+
+# Peso de cada variable en el primer eje
+round(prcomp(juguete)$rotation[, 1], 3)
+round(prcomp(en_km)$rotation[, 1], 3)
+```
+
+En metros, el primer eje es la altitud. En kilómetros, el primer eje es sobre todo el pH. El resultado depende de una decisión de escritura, no del ecosistema, porque una varianza lleva las unidades de la variable al cuadrado.
+
+La solución es quitar las unidades: restar a cada variable su media y dividirla por su desviación estándar. Así todas tienen varianza 1 y pesan igual. Eso es el **PCA normado**, que equivale a analizar la matriz de correlaciones.
+
+```{r}
+#| label: juguete-normado
+round(abs(prcomp(juguete, scale. = TRUE)$rotation[, 1]), 3)
+round(abs(prcomp(en_km,   scale. = TRUE)$rotation[, 1]), 3)
+```
+
+Ahora los dos análisis coinciden. (Usamos `abs()` porque el signo de un eje es arbitrario: el PCA fija la dirección, no hacia qué lado se lee.)
+
+# El ambiente del río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+# El sitio 8 no tiene peces: se retira de ambas tablas, como en la sesión 10.
+peces <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+dim(peces)
+```
+
+## Primero, el error que hay que evitar
+
+```{r}
+#| label: varianzas
+round(sapply(ambiente, var), 2)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Mira las varianzas. Si hacemos el PCA sin estandarizar, ¿qué variable dominará el primer eje? ¿Qué porcentaje de la varianza explicará, más o menos?
+
+> Variable:
+>
+> Porcentaje:
+:::
+
+```{r}
+#| label: pca-crudo
+pca_crudo <- prcomp(ambiente)
+round(100 * pca_crudo$sdev^2 / sum(pca_crudo$sdev^2), 1)[1:3]
+round(pca_crudo$rotation[, 1], 2)
+```
+
+El primer eje "explica" el 97.8 % de la varianza, y es casi solo altitud (`alt`) y distancia a la fuente (`das`). No es un gran resultado: son las dos variables con los números más grandes, porque se miden en cientos de metros y de kilómetros.
+
+El archivo original del curso guarda el caudal y los nutrientes multiplicados por 100. Mira qué habría pasado si hubiéramos olvidado corregir las unidades:
+
+```{r}
+#| label: pca-archivo
+sin_corregir <- leer("ambientales.csv")[rownames(ambiente), ]
+pca_archivo <- prcomp(sin_corregir)
+round(100 * pca_archivo$sdev^2 / sum(pca_archivo$sdev^2), 1)[1:3]
+round(pca_archivo$rotation[, 1], 2)
+```
+
+Es el mismo río y los mismos sitios, pero ahora el primer eje es el caudal (`flo`), con el 98.7 %. Es la trampa de los metros y los kilómetros, con datos reales.
+
+::: {.callout-warning}
+## Un porcentaje alto no es una medida de calidad
+
+El porcentaje dice qué parte de la varianza **que tú pusiste en la tabla** recoge el eje. Si la tabla está dominada por una variable, el porcentaje será alto y el análisis no dirá nada nuevo.
+:::
+
+## PCA normado
+
+En `ade4`, `dudi.pca()` centra y estandariza por defecto. El objeto que devuelve es el mismo tipo `dudi` de la sesión 7: `eig` tiene los valores propios, `li` las coordenadas de los sitios y `co` las de las variables.
+
+```{r}
+#| label: pca
+pca <- dudi.pca(ambiente, center = TRUE, scale = TRUE, scannf = FALSE, nf = 3)
+
+round(pca$eig, 2)
+sum(pca$eig)   # con variables estandarizadas, suma el número de variables
+
+# Con el archivo sin corregir, el PCA normado da exactamente lo mismo
+all.equal(pca$eig, dudi.pca(sin_corregir, scannf = FALSE, nf = 3)$eig)
+```
+
+## ¿Cuántos ejes miramos?
+
+Un criterio sencillo es comparar los valores propios con el modelo de la **vara partida**: si se parte al azar una vara en once pedazos y se ordenan de mayor a menor, ¿qué tamaño tendría cada uno? Interesan los ejes que superan lo que daría ese reparto al azar.
+
+```{r}
+#| label: fig-vara
+#| fig-cap: "Valores propios del PCA normado y modelo de la vara partida."
+#| fig-width: 7
+#| fig-height: 4
+p <- length(pca$eig)
+ejes <- data.frame(
+  eje   = factor(1:p),
+  valor = pca$eig,
+  vara  = rev(cumsum(1 / (p:1)))
+)
+
+ggplot(ejes, aes(eje)) +
+  geom_col(aes(y = valor), fill = viridisLite::viridis(1, begin = 0.4)) +
+  geom_line(aes(y = vara, group = 1, colour = "Vara partida")) +
+  geom_point(aes(y = vara, colour = "Vara partida")) +
+  scale_colour_manual(values = "firebrick", name = NULL) +
+  labs(x = "Eje", y = "Valor propio") +
+  theme(legend.position = "top")
+```
+
+Los dos primeros ejes (6.45 y 2.23) superan la vara partida (3.02 y 2.02); el segundo, por poco. Juntos reúnen el 78.8 % de la varianza. Es una guía para decidir qué mirar, no una prueba de hipótesis.
+
+## El círculo de correlaciones
+
+Las coordenadas de las variables en un PCA normado son sus **correlaciones** con cada eje. Por eso ninguna flecha sale del círculo de radio 1.
+
+```{r}
+#| label: fig-circulo
+#| fig-cap: "Círculo de correlaciones. Una flecha cerca del borde está bien representada en este plano."
+#| fig-width: 6
+#| fig-height: 6
+variables <- data.frame(pca$co[, 1:2], variable = rownames(pca$co))
+angulo <- seq(0, 2 * pi, length.out = 200)
+circulo <- data.frame(x = cos(angulo), y = sin(angulo))
+
+ggplot(variables, aes(Comp1, Comp2)) +
+  geom_path(data = circulo, aes(x, y), colour = "grey60") +
+  geom_hline(yintercept = 0, linetype = 3) +
+  geom_vline(xintercept = 0, linetype = 3) +
+  geom_segment(aes(x = 0, y = 0, xend = Comp1, yend = Comp2),
+               arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+  geom_text_repel(aes(label = variable)) +
+  coord_equal() +
+  labs(x = "Eje 1", y = "Eje 2")
+```
+
+Para leerlo:
+
+- **Flechas en la misma dirección**: variables que suben juntas. **En direcciones opuestas**: una sube cuando la otra baja. **En ángulo recto**: casi sin correlación.
+- Lo que cuenta es el **ángulo** entre flechas, no la distancia entre sus puntas.
+- **Flecha corta** (aquí, el pH): el plano casi no la representa, y no se interpreta con estos dos ejes.
+
+El primer eje reúne casi todo: separa sitios altos, pendientes y oxigenados de sitios bajos, caudalosos y con nutrientes. El segundo distingue dos cosas que el primero mezcla: el **tamaño del río** (distancia, caudal, dureza) y la **contaminación orgánica** (fosfato, amonio, demanda de oxígeno).
+
+El pH no desapareció. Está en el tercer eje:
+
+```{r}
+#| label: eje3
+round(pca$co["pH", ], 2)
+```
+
+## El mapa de los sitios
+
+```{r}
+#| label: fig-sitios
+#| fig-cap: "Sitios del Doubs en el plano del PCA normado. La línea sigue el río desde la fuente."
+#| fig-width: 8
+#| fig-height: 6
+pct <- round(100 * pca$eig / sum(pca$eig), 1)
+sitios <- data.frame(pca$li[, 1:2], sitio = rownames(ambiente), km = ambiente$das)
+
+ggplot(sitios, aes(Axis1, Axis2)) +
+  geom_hline(yintercept = 0, linetype = 3) +
+  geom_vline(xintercept = 0, linetype = 3) +
+  geom_path(colour = "grey70") +
+  geom_point(aes(colour = km), size = 2.5) +
+  geom_text_repel(aes(label = sitio), size = 3.5) +
+  scale_colour_viridis_c(name = "km desde\nla fuente") +
+  coord_equal() +
+  labs(x = sprintf("Eje 1 (%.1f %%)", pct[1]), y = sprintf("Eje 2 (%.1f %%)", pct[2]))
+```
+
+A grandes rasgos, el río avanza de forma ordenada hasta el sitio 22. En el 23 **salta**, llega al extremo en el 25 y luego regresa hacia donde "debería" estar. Es el tramo contaminado que vimos en la sesión 10, ahora descrito por su química.
+
+::: {.callout-caution}
+## ¿Está bien representado cada sitio?
+
+Dos puntos cercanos en el plano pueden estar lejos en los ejes que no estamos viendo. La proporción de la distancia de cada sitio al centro que el plano conserva (su coseno cuadrado) lo indica:
+
+```{r}
+#| label: cos2
+cos2 <- rowSums(pca$li[, 1:2]^2) / rowSums(pca$tab^2)
+round(sort(cos2), 2)[1:5]    # los peor representados
+round(sort(cos2, decreasing = TRUE), 2)[1:5]
+```
+
+El sitio 25 está casi perfectamente representado. Del 21, en cambio, el plano solo conserva el 27 %: no saques conclusiones sobre él con este gráfico.
+:::
+
+# Cuando las variables son categorías
+
+En el campo no todo se mide con un sensor. `dune.env` describe 20 parcelas de pradera en dunas de Holanda con una variable cuantitativa y cuatro cualitativas:
+
+| Variable | Significado | Tipo |
+|---|---|---|
+| `A1` | Espesor del horizonte A1 del suelo | Cuantitativa |
+| `Moisture` | Humedad del suelo (1, 2, 4, 5) | Categórica ordenada |
+| `Management` | Manejo: BF biológico, HF aficionado, NM conservación, SF convencional | Categórica sin orden |
+| `Use` | Uso: siega, siega y pastoreo, pastoreo | Categórica ordenada |
+| `Manure` | Abono (0 a 4) | Categórica ordenada |
+
+| Tipo de tabla | Método | Función en `ade4` |
+|---|---|---|
+| Todas cuantitativas | PCA normado | `dudi.pca()` |
+| Todas categóricas | Análisis de correspondencias múltiples (ACM) | `dudi.acm()` |
+| Mezcla de ambas | Análisis de Hill y Smith | `dudi.hillsmith()` |
+
+## ACM: cada categoría es una columna
+
+El ACM no asigna números a las categorías. Abre cada variable en columnas de ceros y unos, una por categoría:
+
+```{r}
+#| label: disyuntiva
+data(dune.env)
+dune_amb <- dune.env
+# Tratamos las categorías ordenadas como categorías simples.
+for (v in c("Moisture", "Use", "Manure")) {
+  dune_amb[[v]] <- factor(dune_amb[[v]], ordered = FALSE)
+}
+
+head(acm.disjonctif(dune_amb["Management"]), 4)
+```
+
+```{r}
+#| label: acm
+acm <- dudi.acm(dune_amb[, c("Moisture", "Management", "Use", "Manure")],
+                scannf = FALSE, nf = 2)
+round(100 * acm$eig / sum(acm$eig), 1)[1:3]
+round(acm$cr, 2)   # razón de correlación de cada variable con cada eje
+```
+
+La **razón de correlación** hace el papel de la correlación al cuadrado: va de 0 a 1 y dice qué parte de la variación del eje se debe a diferencias entre las categorías de esa variable. El abono (0.95) y el manejo (0.83) construyen el primer eje.
+
+::: {.callout-warning}
+## No compares porcentajes entre un ACM y un PCA
+
+En un ACM los primeros ejes siempre tienen porcentajes modestos (aquí 21.7 % y 18.5 %), porque al abrir las categorías en columnas la inercia se reparte entre muchos más ejes. Un 22 % en un ACM no es "peor" que un 59 % en un PCA.
+:::
+
+## Hill-Smith: todo en la misma tabla
+
+El ACM dejó por fuera el espesor del suelo. El análisis de Hill y Smith trata las cuantitativas como un PCA normado y las categóricas como un ACM, y da a todas las variables el mismo peso.
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+Las parcelas de conservación (NM) no reciben abono. ¿Dónde esperas que queden en el plano con respecto a las de manejo convencional (SF)? ¿Con qué humedad asociarías a cada grupo?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: hillsmith
+hs <- dudi.hillsmith(dune_amb, scannf = FALSE, nf = 2)
+round(100 * hs$eig / sum(hs$eig), 1)[1:3]
+round(hs$cr, 2)
+```
+
+```{r}
+#| label: fig-hillsmith
+#| fig-cap: "Análisis de Hill-Smith de dune.env. Símbolos de color: parcelas. Cruces rojas: categorías y espesor del horizonte A1."
+#| fig-width: 8.5
+#| fig-height: 6.5
+parcelas <- data.frame(hs$li, manejo = dune_amb$Management)
+categorias <- data.frame(hs$co, nombre = rownames(hs$co))
+
+ggplot(parcelas, aes(Axis1, Axis2)) +
+  geom_hline(yintercept = 0, linetype = 3) +
+  geom_vline(xintercept = 0, linetype = 3) +
+  geom_point(aes(colour = manejo, shape = manejo), size = 3) +
+  geom_point(data = categorias, aes(Comp1, Comp2), shape = 4, colour = "firebrick") +
+  geom_text_repel(data = categorias, aes(Comp1, Comp2, label = nombre), size = 3.3,
+                  colour = "firebrick", max.overlaps = Inf) +
+  scale_colour_viridis_d(end = 0.85, name = "Manejo") +
+  scale_shape_discrete(name = "Manejo") +
+  coord_equal() +
+  labs(x = sprintf("Eje 1 (%.1f %%)", 100 * hs$eig[1] / sum(hs$eig)),
+       y = sprintf("Eje 2 (%.1f %%)", 100 * hs$eig[2] / sum(hs$eig)))
+```
+
+El primer eje separa las parcelas de conservación: sin abono, sobre todo en suelos húmedos y con un horizonte A1 más grueso. El segundo separa el manejo convencional muy abonado de los manejos biológico y aficionado. `Manag.NM` y `Manur.0` caen en el mismo punto, y no es casualidad:
+
+```{r}
+#| label: confundidas
+table(Manejo = dune_amb$Management, Abono = dune_amb$Manure)
+```
+
+Todas las parcelas de conservación, y solo ellas, están sin abono. Con estos datos **no se puede** separar el efecto del manejo del efecto del abono. Ningún análisis estadístico lo arregla; es un límite del diseño.
+
+# Taller: tu propio tramo del río y tus parcelas
+
+Cada estudiante trabaja con 20 de los 29 sitios del Doubs y con 14 de las 20 parcelas de `dune.env`. Tu tramo del Doubs será el mismo en las sesiones 14 a 17, para que puedas comparar lo que muestra cada método.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- sort(as.integer(sample(rownames(peces), 20)))
+mis_sitios
+mi_ambiente <- ambiente[as.character(mis_sitios), ]
+
+mis_parcelas <- sort(sample(nrow(dune_amb), 14))
+mis_parcelas
+mi_dune <- droplevels(dune_amb[mis_parcelas, ])
+```
+
+**Pregunta 1 (predicción).** Mira `mis_sitios`. ¿Cuántos de los sitios contaminados (23 a 26) te tocaron? Según eso, ¿el segundo eje de tu PCA será más o menos importante que en el análisis completo? Escríbelo antes de calcular.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Haz el PCA normado de `mi_ambiente`, dibuja el círculo de correlaciones y el mapa de sitios, y decide cuántos ejes interpretas.
+
+```{r}
+#| label: taller-pca
+mi_pca <- dudi.pca(mi_ambiente, scannf = FALSE, nf = 3)
+
+# Completa: porcentajes, vara partida, círculo y mapa de sitios.
+```
+
+**Pregunta 3 (interpretación).** Ponle un nombre ecológico a cada eje que interpretas, usando las correlaciones de `mi_pca$co`. Nombra una variable que tu plano **no** represente bien y un sitio sobre el que no te atreverías a concluir nada.
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Quita del análisis el sitio más alejado del centro en tu plano y repite el PCA. ¿Cambia el nombre que les diste a los ejes? ¿Qué te dice eso sobre cuánto depende tu "gradiente" de un solo sitio?
+
+```{r}
+#| label: taller-sensibilidad
+# Pista: distancia al centro en el plano
+d_centro <- sqrt(rowSums(mi_pca$li[, 1:2]^2))
+names(which.max(d_centro))
+
+# Repite aquí el PCA sin ese sitio.
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Haz una lista de las variables ambientales que mides o medirías en tu tesis y di de qué tipo es cada una. ¿PCA normado, ACM o Hill-Smith? ¿Hay dos variables que, como el manejo y el abono en las dunas, estén confundidas por el diseño?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega quiso evitarse el Hill-Smith. Convirtió las categorías en números, hizo un PCA normado y escribió: *"Mi PCA explica el 67 % de la variación en dos ejes, mientras que el Hill-Smith apenas llega al 39 %, así que el PCA es mejor. Además, el horizonte A1 se hace más grueso a medida que aumenta el nivel de manejo."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Círculo de correlaciones del colega (no lo uses como modelo)."
+#| fig-width: 5.5
+#| fig-height: 5.5
+dune_colega <- data.frame(lapply(dune_amb, as.numeric))
+pca_colega <- dudi.pca(dune_colega, scannf = FALSE, nf = 2)
+round(100 * pca_colega$eig / sum(pca_colega$eig), 1)[1:2]
+
+flechas <- data.frame(pca_colega$co, variable = rownames(pca_colega$co))
+ggplot(flechas, aes(Comp1, Comp2)) +
+  geom_path(data = circulo, aes(x, y), colour = "grey60") +
+  geom_segment(aes(x = 0, y = 0, xend = Comp1, yend = Comp2),
+               arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+  geom_text_repel(aes(label = variable)) +
+  coord_equal() +
+  labs(x = "Eje 1", y = "Eje 2")
+```
+
+**Pregunta 6.** Hay **dos** errores, uno en el tratamiento de los datos y otro en la comparación de los porcentajes. Explica cada uno en dos o tres frases. Para demostrar el primero, cambia el orden de los niveles de `Management` (elige tú el orden nuevo), repite el PCA del colega y muestra qué cambió. Luego haz el análisis que corresponde con **tus** parcelas (`mi_dune`).
+
+```{r}
+#| label: analisis-corregido
+# Pista: factor(dune_amb$Management, levels = c(...)) cambia el orden de los niveles.
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Sitio 8 | Retirarlo, para comparar luego con los peces | | |
+| Estandarizar o no las variables | | | |
+| Número de ejes que interpreto | | | |
+| Método según el tipo de variables | | | |
+| Categorías ordenadas (humedad, abono) | Tratarlas como categorías simples | | |
+
+# Cierre
+
+- El PCA resume variables que cambian juntas en pocos ejes. Si las variables tienen unidades distintas, se estandarizan.
+- El porcentaje explicado depende de lo que se puso en la tabla. No sirve para comparar métodos ni para medir calidad.
+- En el Doubs hay dos historias: el río que crece aguas abajo y un episodio de contaminación que interrumpe ese orden.
+- Con categorías se usa ACM, y con tablas mixtas, Hill-Smith. Numerar categorías sin orden inventa información que no existe.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu círculo de correlaciones y responder una pregunta como estas: ¿qué le pasaría a tu primer eje si midieras la distancia a la fuente en metros, con y sin estandarizar? ¿Por qué el pH casi no aparece en el plano? ¿Cómo quedarían los ejes si agregaras una copia repetida de la variable nitrato?
+:::
+
+**Próxima sesión (15).** Análisis de correspondencias (CA), efecto arco y DCA, con los peces del Doubs.
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 5.
+- Greenacre, M. y Primicerio, R. (2013). *Multivariate Analysis of Ecological Data*. Fundación BBVA.
+- Hill, M. O. y Smith, A. J. E. (1976). Principal component analysis of taxonomic data with multi-state discrete characters. *Taxon* 25: 249–255.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 9.1.
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Cap. 5. <https://doi.org/10.1007/978-1-4939-8850-1>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

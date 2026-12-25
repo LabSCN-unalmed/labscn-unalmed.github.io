@@ -1,0 +1,448 @@
+---
+title: "¿Puedes defender cada decisión de tu proyecto?"
+subtitle: "Sesión 28 · Guía para preparar y sustentar el proyecto final"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si alguien cambia una de tus decisiones, ¿tu conclusión sigue en pie?
+
+Esta sesión no trae un método nuevo. Es una guía para llegar bien preparado a la sustentación y para usarla el día de la presentación.
+
+**Al terminar podrás:**
+
+1. Resumir tu proyecto en una pregunta, un método y una conclusión que se sostiene.
+2. Demostrar que tu análisis se puede repetir en otro computador.
+3. Mostrar cuánto depende tu resultado de tus propias decisiones.
+4. Responder preguntas sin leer y repetir un análisis en vivo con un cambio.
+
+**Lecturas.** Principal: Muff et al. (2022), *Trends in Ecology & Evolution* 37: 203–210. Apoyo: Alston y Rick (2021), *Bulletin of the Ecological Society of America* 102: e01801.
+
+**Antes de la sesión.** Secciones 2 a 6 de esta guía, con tus propios datos. **Durante la sesión (2 h).** Sustentaciones; usa la sección 7 para evaluar a tus compañeros.
+
+**Entrega de hoy.** Proyecto final (25 % de la nota, junto con la sustentación).
+:::
+
+# Preparación
+
+Guarda este archivo en la carpeta de tu proyecto. Los ejemplos usan el río Doubs para que puedas ejecutarlos; después cámbialos por tus datos.
+
+```{r}
+#| label: paquetes
+library(ggplot2)   # gráficos
+library(vegan)     # transformaciones, RDA
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** preguntas de ensayo en la sección 6, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# Tu proyecto en cuatro frases
+
+Si no cabe en cuatro frases, todavía no está listo para presentarse. Escríbelas **antes** de hacer las diapositivas.
+
+| Frase | Ejemplo con el Doubs | La tuya |
+|---|---|---|
+| **Pregunta** ecológica, sin nombrar métodos | ¿La contaminación orgánica cambia la comunidad de peces más allá del cambio natural de la cabecera a la desembocadura? | |
+| **Datos**: qué, cuántos, dónde, cuándo | 29 sitios con peces a lo largo del río, 27 especies, química del agua | |
+| **Método** y por qué ese | RDA parcial sobre datos Hellinger, porque hay variables explicativas y muchos dobles ceros | |
+| **Conclusión**, con su límite | El oxígeno y la DBO explican parte del cambio; con un solo río no se puede generalizar | |
+
+## ¿El método responde la pregunta?
+
+Ubica tu proyecto en esta tabla. Si tu método está en una fila distinta a la de tu pregunta, corrige una de las dos cosas.
+
+| Tu pregunta es... | Familia de métodos | Sesiones |
+|---|---|---|
+| ¿Qué tan diversos son mis sitios? | Números de Hill, rarefacción, LCBD | 8 y 9 |
+| ¿Qué tipos de sitios hay? | Agrupamiento, especies indicadoras | 12 y 13 |
+| ¿Qué gradientes ordenan mis datos? | PCA, CA, PCoA, NMDS | 14 a 17 |
+| ¿Qué variables explican la comunidad? | RDA, db-RDA, CCA, partición | 18 a 21 |
+| ¿Difieren mis grupos o tratamientos? | PERMANOVA con dispersión, interclases | 22 |
+| ¿Cómo se relacionan dos tablas o los rasgos con el ambiente? | Co-inercia, Procrustes, RLQ | 23 |
+| ¿Cambió en el tiempo? ¿Hay ciclos o etapas? | Tendencia con memoria, periodograma, agrupamiento secuencial | 24 y 25 |
+| ¿Hay estructura espacial? ¿Es ambiente o espacio? | Moran, dbMEM, partición | 26 y 27 |
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+¿Cuál de tus decisiones crees que más cambiaría tu resultado si la tomaras de otra forma? Escríbela ahora. En la sección 4 lo compruebas.
+
+> Mi predicción:
+:::
+
+# ¿Se puede repetir?
+
+La prueba es simple: otra persona abre tu carpeta en **otro** computador, ejecuta el `.qmd` y obtiene los mismos números. Alston y Rick (2021) resumen por qué casi nunca ocurre: rutas que solo existen en tu máquina, pasos hechos a mano, versiones que no se anotaron.
+
+Esta función revisa los problemas más comunes. No reemplaza la prueba en otro computador.
+
+```{r}
+#| label: revisar-proyecto
+revisar_proyecto <- function(carpeta = ".") {
+  guiones <- list.files(carpeta, pattern = "\\.(qmd|Rmd|R)$", full.names = TRUE,
+                        recursive = TRUE)
+  if (length(guiones) == 0) stop("No encontré archivos .qmd, .Rmd ni .R en la carpeta.")
+
+  revisar_uno <- function(guion) {
+    lineas <- readLines(guion, warn = FALSE)
+    codigo <- sub("#.*$", "", lineas)               # ignora comentarios
+    hay <- function(patron) any(grepl(patron, codigo))
+    usa_azar <- hay("sample\\(|rnorm\\(|metaMDS\\(|adonis2\\(|anova\\(|kmeans\\(|forward\\.sel\\(")
+    data.frame(
+      archivo         = basename(guion),
+      sin_setwd       = !hay("setwd\\("),
+      sin_rutas_fijas = !hay("[\"'](C:|/Users/|/home/|~/)"),
+      semilla         = !usa_azar || hay("set\\.seed\\("),
+      versiones       = hay("sessionInfo\\(|session_info\\(")
+    )
+  }
+  do.call(rbind, lapply(guiones, revisar_uno))
+}
+```
+
+Probémosla con un guion que tiene los errores típicos:
+
+```{r}
+#| label: ejemplo-revision
+demo <- file.path(tempdir(), "proyecto_demo")
+dir.create(demo, showWarnings = FALSE)
+writeLines(c(
+  "setwd('C:/Users/ana/Escritorio/tesis final FINAL')",
+  "datos <- read.csv2('C:/Users/ana/Descargas/parcelas.csv')",
+  "nmds <- metaMDS(datos)"
+), file.path(demo, "analisis.R"))
+
+revisar_proyecto(demo)
+```
+
+Cada `FALSE` es algo por corregir. Ahora la tuya. Si esta guía está en la misma carpeta, saldrá con varios `FALSE` porque contiene el ejemplo malo; ignora esa fila.
+
+```{r}
+#| label: revisar-el-mio
+#| eval: false
+revisar_proyecto(".")   # ejecútala dentro de la carpeta de tu proyecto
+```
+
+Lista de entrega, según la política de reproducibilidad del curso:
+
+- [ ] El `.qmd` se ejecuta completo en una sesión nueva de R, de principio a fin.
+- [ ] El informe en HTML o PDF sale de ese mismo `.qmd`.
+- [ ] Los datos van incluidos, con un diccionario: nombre, unidad y origen de cada variable.
+- [ ] Hay una semilla donde hay azar, y `sessionInfo()` al final.
+- [ ] Está el anexo de IA: herramienta, instrucciones relevantes, qué partes influyó y cómo lo verificaste.
+- [ ] Un compañero lo ejecutó en su computador. Nombre: ____
+
+# ¿Depende de mis decisiones?
+
+Todo análisis pasa por decisiones razonables que podrían haber sido otras. La bitácora las registra; ahora las ponemos a prueba **todas a la vez**. Ejemplo: ¿cuánto de la comunidad de peces explica la química del agua?
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]
+ambiente <- ambiente[rownames(peces), ]
+```
+
+Tres decisiones, con opciones que se ven en trabajos reales. Una de ellas, la abundancia cruda, es la que la sesión 10 desaconseja; la incluimos para ver qué tanto importa.
+
+```{r}
+#| label: decisiones
+transformaciones <- list(
+  "Hellinger"           = function(x) decostand(x, "hellinger"),
+  "Presencia-ausencia"  = function(x) decostand(decostand(x, "pa"), "hellinger"),
+  "Abundancia cruda"    = function(x) x
+)
+variables <- list(
+  "Oxígeno y DBO"       = c("oxy", "bdo"),
+  "Toda la química"     = c("pH", "har", "pho", "nit", "amm", "oxy", "bdo")
+)
+sitios <- list(
+  "29 sitios"           = rownames(peces),
+  "Sin contaminados"    = setdiff(rownames(peces), c("23", "24", "25"))
+)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Son 3 × 2 × 2 = 12 análisis. ¿Cuál de las tres decisiones moverá más el $R^2$ ajustado?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-sensibilidad
+#| fig-cap: "El mismo análisis con doce combinaciones de decisiones."
+#| fig-width: 8.5
+#| fig-height: 3.5
+combinaciones <- expand.grid(transformacion = names(transformaciones),
+                             variables = names(variables),
+                             sitios = names(sitios), stringsAsFactors = FALSE)
+
+combinaciones$R2_ajustado <- apply(combinaciones, 1, function(fila) {
+  filas <- sitios[[fila["sitios"]]]
+  especies <- peces[filas, ]
+  especies <- especies[, colSums(especies) > 0]
+  respuesta <- transformaciones[[fila["transformacion"]]](especies)
+  modelo <- rda(respuesta ~ ., data = ambiente[filas, variables[[fila["variables"]]]])
+  RsquareAdj(modelo)$adj.r.squared
+})
+
+ggplot(combinaciones, aes(R2_ajustado, transformacion, color = variables)) +
+  geom_point(size = 3) +
+  facet_wrap(~ sitios) +
+  scale_color_viridis_d(end = 0.7) +
+  expand_limits(x = 0) +
+  labs(x = expression(R^2 ~ ajustado), y = NULL, color = NULL) +
+  theme(legend.position = "bottom")
+
+# Cuánto cambia el promedio al mover cada decisión
+sapply(c("transformacion", "variables", "sitios"), function(decision) {
+  medias <- tapply(combinaciones$R2_ajustado, combinaciones[[decision]], mean)
+  round(diff(range(medias)), 3)
+})
+```
+
+El $R^2$ ajustado va de 0.22 a 0.48 según el camino. Lo que más pesa es qué variables entran (0.13 en promedio); la transformación mueve la mitad de eso, y quitar los tres sitios contaminados, muy poco. La conclusión "la química del agua explica una parte importante de la comunidad" resiste las doce combinaciones. Una frase como "explica el 48 %" no: hay que decir con cuáles decisiones.
+
+::: {.callout-warning}
+## No es un menú
+
+Este gráfico no sirve para escoger la combinación con el número más alto. La decisión principal se toma por la pregunta y el tipo de dato, **antes** de ver el resultado. El gráfico muestra qué tan frágil o firme es la conclusión.
+:::
+
+**Tarea 1.** Haz este gráfico para tu proyecto con dos o tres decisiones de tu bitácora. Es la figura más útil que puedes llevar a la sustentación.
+
+```{r}
+#| label: mi-sensibilidad
+# Copia el bloque anterior y cambia las listas por tus propias decisiones.
+```
+
+# Escribir lo que los datos permiten
+
+Muff et al. (2022) proponen dejar de escribir "significativo" y hablar de **cuánta evidencia** hay. Las palabras sugeridas para cada valor p son estas; los límites son una guía, no fronteras exactas.
+
+```{r}
+#| label: lenguaje-evidencia
+evidencia <- function(p) {
+  as.character(cut(p, c(0, 0.001, 0.01, 0.05, 0.1, 1), right = FALSE, include.lowest = TRUE,
+                   labels = c("muy fuerte", "fuerte", "moderada", "débil",
+                              "poca o ninguna")))
+}
+
+valores <- c(0.0004, 0.008, 0.03, 0.07, 0.4)
+data.frame(p = format(valores, scientific = FALSE, drop0trailing = TRUE),
+           evidencia = evidencia(valores))
+```
+
+La frase completa lleva tres cosas: la evidencia, el **tamaño** del efecto y el límite.
+
+| En vez de... | Escribe... |
+|---|---|
+| "El oxígeno fue significativo (p = 0.001)." | "Hay evidencia fuerte de que la comunidad cambia con el oxígeno (p = 0.001), que por sí solo explica el X % de la variación." |
+| "No hubo efecto del manejo (p = 0.12)." | "Encontramos poca evidencia de un efecto del manejo (p = 0.12); con 8 parcelas no podemos descartar un efecto moderado." |
+| "El espacio demuestra limitación por dispersión." | "Queda estructura espacial que las variables medidas no explican; la dispersión es una explicación posible." |
+
+::: {.callout-note}
+## El valor p más pequeño posible
+
+Con 999 permutaciones, el valor p nunca baja de 0.001. Un p = 0.001 significa "ninguna permutación superó lo observado", y no se puede escribir p < 0.001 sin hacer más permutaciones.
+:::
+
+**Tarea 2.** Copia tres frases de resultados de tu informe y reescríbelas con evidencia, tamaño y límite.
+
+> 1.
+>
+> 2.
+>
+> 3.
+
+# Ensayo de la defensa
+
+## Un guion para pocos minutos
+
+Propuesta para 11 minutos por persona: 5 de exposición, 3 de preguntas y 3 de cambio en vivo. En grupo, la exposición sigue siendo de 5 minutos y cada integrante tiene sus propios 6 minutos de preguntas y cambio en vivo. El docente confirmará el tiempo según el número de estudiantes.
+
+| Minuto | Qué muestras | Error común |
+|---|---|---|
+| 0 a 1 | La pregunta y por qué importa en tu sitio, con una foto o un mapa | Empezar por el índice de la presentación |
+| 1 a 2 | Datos y la decisión más importante de la bitácora | Leer la lista de paquetes |
+| 2 a 4 | **Un** gráfico principal, explicado: ejes, puntos, qué mirar | Mostrar cinco ordenaciones sin explicar ninguna |
+| 4 a 5 | Conclusión, su límite y el gráfico de sensibilidad | Decir "se necesitan más estudios" sin decir cuáles |
+| 5 a 8 | Preguntas | Defender lo indefendible en vez de decir "no lo sé, lo revisaría así" |
+| 8 a 11 | Cambio en vivo | Cambiar el código sin decir antes qué esperas |
+
+Para que el gráfico principal se entienda desde el fondo del salón: letra grande (`theme_bw(base_size = 16)`), ejes con nombre y unidad, colores que se distingan sin depender del rojo y el verde (`viridis`), y un título que diga el hallazgo.
+
+## Tus preguntas de ensayo
+
+Tu documento elige cuatro preguntas. Respóndelas en voz alta, sin leer, a un compañero. En la sustentación puede salir cualquiera, y otras.
+
+```{r}
+#| label: preguntas
+banco <- c(
+  "¿Qué pasaría con tu resultado si usaras presencia-ausencia en vez de abundancias (u otra transformación)?",
+  "¿Por qué ese coeficiente de distancia o ese método y no el más parecido? Nombra la alternativa.",
+  "Señala un punto raro de tu gráfico. ¿Qué sitio o fecha es y qué pasó allí?",
+  "¿Tus muestras son independientes? ¿Qué harías si no lo fueran?",
+  "¿Qué variable no mediste y podría cambiar la conclusión?",
+  "¿Qué exactamente se permuta en tu prueba, y qué hipótesis nula representa?",
+  "¿Cuánto de la variación NO explicas? ¿Eso es un problema?",
+  "Si tuvieras presupuesto para diez muestras más, ¿dónde o cuándo las tomarías?",
+  "¿Qué resultado te habría hecho cambiar de opinión?",
+  "Explica tu gráfico principal a una persona que maneja el bosque o la cuenca, sin palabras técnicas.",
+  "¿Qué parte de tu código te ayudó a escribir una IA y cómo comprobaste que estaba bien?",
+  "¿Hasta qué otros sitios, años o especies se puede extender tu conclusión?"
+)
+
+set.seed(mi_documento %% .Machine$integer.max)
+mis_preguntas <- sample(banco, 4)
+writeLines(paste0(1:4, ". ", mis_preguntas))
+```
+
+**Tarea 3.** Escribe para cada una dos o tres palabras clave, no la respuesta completa.
+
+> 1.
+>
+> 2.
+>
+> 3.
+>
+> 4.
+
+## El cambio en vivo
+
+El curso permite pedir la repetición en vivo de cualquier parte. Ensáyalo: tu compañero elige una de estas tarjetas, tú cambias el código y explicas el resultado en tres minutos.
+
+```{r}
+#| label: tarjetas
+tarjetas <- c(
+  "Retira el sitio o la muestra más extrema y repite el análisis principal.",
+  "Cambia la transformación o la distancia.",
+  "Quita la variable explicativa más importante (o cambia el número de grupos).",
+  "Cambia la semilla y el número de permutaciones.",
+  "Repite solo con la mitad de tus muestras, elegidas al azar."
+)
+sample(tarjetas, 1)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Para la tarjeta que te salió, escribe qué esperas **antes** de correr el código. En la sustentación también se te pedirá la predicción primero.
+
+> Mi predicción:
+:::
+
+# Escuchar también cuenta
+
+Una hoja por presentación. Una buena pregunta ayuda más que un elogio.
+
+| Aspecto | ¿Qué observé? |
+|---|---|
+| La pregunta ecológica en mis palabras | |
+| La decisión mejor justificada | |
+| La decisión que yo habría tomado distinto, y por qué | |
+| ¿La conclusión dice más de lo que muestran los datos? | |
+| Mi pregunta | |
+
+# Un análisis con errores
+
+Un colega envió este resumen para la sustentación:
+
+> *"Evaluamos el efecto de la ganadería sobre los escarabajos en 12 parcelas: 6 en un bosque y 6 en un potrero, separadas 50 m entre sí dentro de cada uno. Hicimos un NMDS (estrés = 0.27) que mostró dos grupos claros. Probamos Euclidiana, Bray-Curtis, Jaccard y Gower y usamos Gower porque dio el menor valor p. La PERMANOVA fue altamente significativa (p = 0.04, R² = 0.13), lo que demuestra que la ganadería reduce la diversidad de escarabajos en los Andes."*
+
+**Pregunta 1.** Encuentra al menos cinco problemas. Hay uno en el diseño, uno en el gráfico, uno en la elección de la distancia, uno en el lenguaje y dos en la conclusión. Para cada uno, di en qué sesión del curso lo vimos.
+
+> Respuesta:
+
+**Pregunta 2.** Reescribe la última frase para que diga solo lo que esos datos permiten.
+
+> Respuesta:
+
+**Pregunta 3.** Busca en **tu** informe una frase que se parezca a alguna de estas. Todos tenemos una. Corrígela.
+
+> Respuesta:
+
+# Bitácora de decisiones, versión final
+
+Esta es la tabla que se evalúa. Trae impresa la versión completa.
+
+| Decisión | Qué elegí | Por qué | Qué pasa si elijo otra cosa (lo comprobé) |
+|---|---|---|---|
+| Muestras retiradas o datos faltantes | | | |
+| Transformación | | | |
+| Distancia o coeficiente | | | |
+| Método principal | | | |
+| Variables explicativas y su selección | | | |
+| Cómo traté la dependencia en el espacio o el tiempo | | | |
+| Prueba y número de permutaciones | | | |
+
+La última columna cambió: ya no es "qué pasaría", sino "qué pasa". La diferencia es haberlo ejecutado.
+
+# Cierre del curso
+
+- Un método es una pregunta hecha con cuidado. Si no puedes decir la pregunta, no elijas el método.
+- R no avisa cuando la respuesta es a otra pregunta. Esa vigilancia es tuya.
+- Una conclusión vale tanto como las decisiones que resiste.
+- Decir "no lo sé, y así lo averiguaría" es una respuesta científica completa.
+
+::: {.callout-note}
+## La última pregunta
+
+Vuelve a la predicción que escribiste en la primera sesión en la que predijiste algo. ¿Qué responderías hoy? Tráela a la sustentación.
+:::
+
+## Referencias {.unnumbered}
+
+- Alston, J. M. y Rick, J. A. (2021). A beginner's guide to conducting reproducible research. *Bulletin of the Ecological Society of America* 102: e01801. <https://doi.org/10.1002/bes2.1801>
+- Muff, S., Nilsen, E. B., O'Hara, R. B. y Nater, C. R. (2022). Rewriting results sections in the language of evidence. *Trends in Ecology & Evolution* 37: 203–210. <https://doi.org/10.1016/j.tree.2021.10.009>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

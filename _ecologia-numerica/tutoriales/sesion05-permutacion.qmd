@@ -1,0 +1,391 @@
+---
+title: "¿Esa diferencia puede ser solo azar?"
+subtitle: "Sesión 5 · Media, varianza y pruebas de hipótesis por permutación"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** El agua de la parte alta del río tiene más oxígeno que la de la parte baja. ¿Cómo sabemos que no es una coincidencia de los sitios que muestreamos?
+
+**Al terminar podrás:**
+
+1. Explicar qué es una hipótesis nula y qué mide (y qué no mide) un valor p.
+2. Escribir a mano, en R, una prueba por permutación con un ciclo `for`.
+3. Reconocer cuándo una permutación no es válida porque los datos no son independientes.
+
+**Lecturas.** Principal: Wasserstein y Lazar (2016), *The American Statistician* 70: 129–133. Apoyo: Muff et al. (2022), *Trends in Ecology & Evolution* 37: 203–210; L&L (2012) 1.2; TEA (2018) A.3 a A.5.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con seis sitios, 35 min · Doubs, 45 min · Taller con tu subconjunto, 25 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre tu proyecto en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)   # gráficos
+
+theme_set(theme_bw())   # el mismo estilo en todos los gráficos del curso
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** subconjunto de datos en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Dos grupos de sitios **siempre** tienen promedios distintos, aunque no haya ninguna razón ecológica. Basta con repartir los sitios al azar en dos grupos para obtener una diferencia. La pregunta útil no es "¿hay diferencia?", sino: **¿la diferencia que vimos es más grande que las que produce el azar?**
+
+La forma más directa de responder es fabricar ese azar muchas veces y comparar. Es una prueba por permutación, y es la que usaremos en casi todo el curso (RDA, PERMANOVA, Moran), porque no exige que los datos sean normales.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Tienes seis parcelas: tres con ganado y tres sin ganado. Si el ganado no tuviera **ningún** efecto, ¿sería muy raro que las tres parcelas con más plantas fueran justo las tres sin ganado? Estima cada cuántas veces ocurriría.
+
+> Mi predicción:
+:::
+
+# Intuición con seis sitios
+
+Tomamos el oxígeno (mg/L) de los tres primeros sitios del Doubs y de los tres del tramo contaminado.
+
+```{r}
+#| label: juguete
+oxigeno <- c(12.2, 10.3, 10.5, 6.3, 5.2, 4.1)
+grupo   <- c("alto", "alto", "alto", "bajo", "bajo", "bajo")
+
+observada <- mean(oxigeno[grupo == "alto"]) - mean(oxigeno[grupo == "bajo"])
+observada
+```
+
+La diferencia es de 5.8 mg/L y los grupos no se traslapan.
+
+## La hipótesis nula, en papel
+
+La **hipótesis nula** (H0) dice: "alto" y "bajo" son solo etiquetas y no tienen relación con el oxígeno. Si es cierta, podemos repartir las etiquetas de cualquier otra forma y los resultados serían igual de plausibles.
+
+Hazlo con papel: escribe los seis valores en seis fichas, barájalas, haz dos montones de tres y calcula la diferencia de promedios. Repite tres veces y anota.
+
+## Todas las formas posibles
+
+Con seis sitios, solo hay 20 formas de elegir cuáles tres son "alto". Podemos revisarlas todas:
+
+```{r}
+#| label: todas
+combinaciones <- combn(6, 3)          # cada columna es una forma de elegir 3 de 6
+ncol(combinaciones)
+
+diferencias <- apply(combinaciones, 2, function(i) mean(oxigeno[i]) - mean(oxigeno[-i]))
+sort(round(diferencias, 2))
+```
+
+El **valor p** es la proporción de esos repartos con una diferencia igual o más extrema que la observada, en cualquiera de las dos direcciones:
+
+```{r}
+#| label: p-exacto
+# 1e-9 es una tolerancia: evita que dos números iguales parezcan distintos por redondeo
+mean(abs(diferencias) >= abs(observada) - 1e-9)
+```
+
+::: {.callout-warning}
+## La separación perfecta no alcanza
+
+Los dos grupos no se traslapan y la diferencia es enorme, pero p = 0.10. Con tres sitios por grupo solo hay 20 repartos, y el valor p más pequeño posible en una prueba de dos colas es 2/20. Con tan pocos sitios, **ningún** resultado puede bajar de 0.05. El problema no es el río: es el diseño.
+:::
+
+## Qué es y qué no es el valor p
+
+| El valor p **sí** es | El valor p **no** es |
+|---|---|
+| Qué tan raro sería un resultado como este si H0 fuera cierta | La probabilidad de que H0 sea cierta |
+| Una medida de compatibilidad entre los datos y H0 | El tamaño o la importancia del efecto |
+| Algo que depende mucho del número de sitios | Un veredicto de "hay" o "no hay" efecto |
+
+Muff y colaboradores (2022) proponen hablar de **grados de evidencia** (poca, moderada, fuerte) en vez de "significativo" y "no significativo", y acompañar siempre el valor p con el tamaño del efecto.
+
+# El río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+ambiente$tramo <- rep(c("alto", "bajo"), each = 15)   # sitios 1 a 15 y 16 a 30
+```
+
+## Primero, mirar
+
+```{r}
+#| label: fig-tramos
+#| fig-cap: "Oxígeno disuelto en los dos tramos. Cada punto es un sitio; el rombo es la media."
+#| fig-width: 6
+#| fig-height: 4
+set.seed(1)
+ggplot(ambiente, aes(x = tramo, y = oxy, colour = tramo)) +
+  geom_jitter(width = 0.12, size = 2.2, alpha = 0.7) +
+  stat_summary(fun = mean, geom = "point", shape = 18, size = 5, colour = "black") +
+  scale_colour_viridis_d(end = 0.7, guide = "none") +
+  labs(x = "Tramo del río", y = "Oxígeno disuelto (mg/L)")
+```
+
+```{r}
+#| label: resumen-tramos
+por_tramo <- split(ambiente$oxy, ambiente$tramo)   # una lista con los dos grupos
+
+data.frame(
+  tramo    = names(por_tramo),
+  n        = sapply(por_tramo, length),
+  media    = round(sapply(por_tramo, mean), 2),
+  varianza = round(sapply(por_tramo, var), 2),
+  row.names = NULL
+)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+La diferencia de medias es de unos 2.2 mg/L, y hay mucho traslape. Si barajas las etiquetas 9999 veces, ¿cuántas veces crees que saldrá una diferencia así de grande o mayor?
+
+> Mi predicción:
+:::
+
+## La prueba, escrita a mano
+
+Con 30 sitios hay más de 155 millones de repartos posibles. No los revisamos todos: tomamos 9999 al azar. El ciclo `for` repite lo mismo que hiciste con las fichas.
+
+```{r}
+#| label: prueba-a-mano
+diferencia <- function(x, g) mean(x[g == "alto"]) - mean(x[g == "bajo"])
+
+dif_obs <- diferencia(ambiente$oxy, ambiente$tramo)
+
+set.seed(2026)
+n_perm   <- 9999
+dif_azar <- numeric(n_perm)                     # espacio para guardar resultados
+for (i in 1:n_perm) {
+  barajado    <- sample(ambiente$tramo)         # 1. barajar las etiquetas
+  dif_azar[i] <- diferencia(ambiente$oxy, barajado)   # 2. recalcular y guardar
+}
+
+# 3. contar las diferencias iguales o más extremas, incluida la observada
+p <- (sum(abs(dif_azar) >= abs(dif_obs) - 1e-9) + 1) / (n_perm + 1)
+c(diferencia = dif_obs, p = p) |> round(4)
+```
+
+El **+1** cuenta el reparto real, que también es uno de los posibles. Por eso un valor p de permutación nunca es cero: con 9999 permutaciones, el mínimo es 0.0001.
+
+```{r}
+#| label: fig-nula
+#| fig-cap: "Diferencias que produce el azar (barras) y diferencia observada (línea roja). La línea punteada marca la misma diferencia en sentido contrario."
+#| fig-width: 8
+#| fig-height: 4
+nula <- data.frame(dif = dif_azar, extrema = abs(dif_azar) >= abs(dif_obs) - 1e-9)
+
+ggplot(nula, aes(x = dif, fill = extrema)) +
+  geom_histogram(binwidth = 0.2, boundary = 0, colour = "white") +
+  geom_vline(xintercept = dif_obs, colour = "firebrick", linewidth = 1) +
+  geom_vline(xintercept = -dif_obs, colour = "firebrick", linetype = "dashed") +
+  scale_fill_viridis_d(end = 0.8, labels = c("No", "Sí"), name = "Igual o más extrema") +
+  labs(x = "Diferencia de medias, alto menos bajo (mg/L)", y = "Número de permutaciones") +
+  theme(legend.position = "bottom")
+```
+
+El azar por sí solo casi nunca produce una diferencia de 2.2 mg/L entre dos grupos de 15 sitios. Una forma de escribirlo: *"El tramo alto tuvo en promedio 2.2 mg/L más de oxígeno que el bajo, con evidencia fuerte de que la diferencia no se debe al reparto de los sitios (p ≈ 0.005, 9999 permutaciones)"*.
+
+## Comparación con la prueba clásica
+
+```{r}
+#| label: prueba-t
+t.test(oxy ~ tramo, data = ambiente)$p.value
+```
+
+La prueba t llega a un valor muy parecido por otro camino: en vez de barajar, supone que las medias siguen una distribución conocida. Cuando los supuestos se cumplen, ambas coinciden. Cuando no, la permutación suele seguir funcionando, con **una** condición que veremos en la sección 4.5.
+
+## ¿Con qué frecuencia se equivoca?
+
+Si H0 es cierta y usamos el límite de 0.05, nos equivocaremos cerca del 5 % de las veces. Comprobémoslo con 300 "ríos" inventados donde los tramos **no** difieren:
+
+```{r}
+#| label: falsos-positivos
+set.seed(10)
+g <- rep(c("alto", "bajo"), each = 15)
+p_sin_efecto <- replicate(300, {
+  x    <- rnorm(30)                                       # sin ninguna diferencia real
+  obs  <- diferencia(x, g)
+  azar <- replicate(199, diferencia(x, sample(g)))
+  (sum(abs(azar) >= abs(obs)) + 1) / 200
+})
+mean(p_sin_efecto <= 0.05)   # proporción de falsas alarmas
+```
+
+Por eso, si pruebas 20 variables, espera una falsa alarma aunque nada esté pasando.
+
+## La condición: que barajar tenga sentido
+
+La permutación supone que, si H0 es cierta, los sitios son **intercambiables**. En un río no lo son del todo: el agua del sitio 24 es, en buena parte, la misma que pasó por el 23.
+
+```{r}
+#| label: vecinos
+# Correlación entre el oxígeno de cada sitio y el del siguiente río abajo
+cor(ambiente$oxy[-30], ambiente$oxy[-1]) |> round(2)
+```
+
+Dos sitios vecinos se parecen, así que 30 sitios aportan **menos** información que 30 datos independientes, y nuestro valor p es optimista. No es un detalle: es la **autocorrelación espacial**, y las sesiones 26 y 27 le dedican el espacio que merece. Por ahora, la conclusión honesta incluye esa limitación.
+
+# Taller: tu propia prueba
+
+Cada estudiante trabaja con 20 de los 30 sitios y con una variable distinta, según su número de documento. Los 10 sitios más altos de tu muestra forman el grupo "alto".
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios  <- sort(sample(1:30, 20))
+mi_variable <- sample(c("oxy", "bdo", "pH", "har"), 1)
+
+mi_tabla <- data.frame(sitio = mis_sitios,
+                       valor = ambiente[mis_sitios, mi_variable],
+                       tramo = rep(c("alto", "bajo"), each = 10))
+mi_variable
+head(mi_tabla)
+```
+
+**Pregunta 1 (predicción).** Dibuja a mano la distribución nula que esperas para tu variable (centro y ancho aproximado) y marca dónde crees que caerá la diferencia observada.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Escribe la prueba por permutación con un ciclo `for` y 9999 permutaciones. Presenta el histograma con la diferencia observada.
+
+```{r}
+#| label: taller-prueba
+diferencia(mi_tabla$valor, mi_tabla$tramo)   # diferencia observada
+
+# Completa aquí el ciclo, el valor p y el gráfico:
+```
+
+> Escribe el resultado en una frase que incluya el tamaño del efecto **con sus unidades**, sin usar la palabra "significativo":
+
+**Pregunta 3 (otro estadístico).** Repite la prueba con la diferencia de **medianas**. Solo hay que cambiar una función. ¿Cambia tu conclusión? Relaciónalo con la forma de tu variable (sesión 3).
+
+```{r}
+#| label: taller-mediana
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Cambia la semilla tres veces, con 99 permutaciones y luego con 9999. ¿Cuánto varía el valor p en cada caso? ¿Cuál es el valor más pequeño que puede dar cada uno?
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Describe una comparación de dos grupos en tu trabajo. ¿Qué es exactamente lo que barajarías: árboles, parcelas o fincas? ¿Por qué no lo otro?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Una colega quiso comparar el pH de los dos tramos. Como con 30 sitios "la muestra era pequeña", hizo 10 lecturas de la sonda en cada sitio. Concluyó: *"Con n = 300 demostramos que el tramo alto tiene un pH significativamente mayor (p < 0.05)."*
+
+```{r}
+#| label: analisis-malo
+prueba <- function(x, g, n_perm = 1999) {
+  obs  <- diferencia(x, g)
+  azar <- replicate(n_perm, diferencia(x, sample(g)))
+  c(n = length(x), diferencia = round(obs, 3),
+    p = (sum(abs(azar) >= abs(obs) - 1e-9) + 1) / (n_perm + 1))
+}
+
+ph_lecturas    <- rep(ambiente$pH, each = 10)      # 10 lecturas iguales por sitio
+tramo_lecturas <- rep(ambiente$tramo, each = 10)
+
+set.seed(5)
+prueba(ph_lecturas, tramo_lecturas)
+```
+
+**Pregunta 6.** ¿Cuántas unidades independientes hay en realidad? Repite la prueba con ellas y compara el valor p. Explica en dos o tres frases por qué repetir la lectura en el mismo sitio no aporta sitios nuevos. Por último, aunque el valor p fuera correcto, ¿la diferencia de pH que encontró tendría importancia para los peces?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Hipótesis nula, en palabras de mi sistema | | | |
+| Estadístico (medias, medianas, otro) | | | |
+| Unidad que se permuta | | | |
+| Una o dos colas | | | |
+| Número de permutaciones y semilla | | | |
+
+# Cierre
+
+- El azar siempre produce diferencias. La prueba pregunta si la observada es más grande que las del azar.
+- Permutar es barajar las etiquetas, recalcular y contar. El reparto observado también cuenta, así que p nunca es cero.
+- El valor p no mide el tamaño ni la importancia del efecto. Se reporta junto con la diferencia y sus unidades.
+- Solo se pueden barajar unidades intercambiables. Repetir lecturas en un mismo sitio (seudorreplicación) fabrica valores p falsamente pequeños.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu histograma y responder una pregunta como estas: ¿qué pasaría con el ancho de la distribución nula si tuvieras 60 sitios en vez de 20? ¿Por qué se suma 1 arriba y abajo? ¿Cómo cambiaría el valor p con una prueba de una cola, y cuándo sería legítimo usarla?
+:::
+
+**Próxima sesión (6).** Correlación y regresión: de comparar dos grupos a describir cómo cambia una variable con otra.
+
+## Referencias {.unnumbered}
+
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Sección 1.2.
+- Muff, S., Nilsen, E. B., O'Hara, R. B. y Nater, C. R. (2022). Rewriting results sections in the language of evidence. *Trends in Ecology & Evolution* 37: 203–210. <https://doi.org/10.1016/j.tree.2021.10.009>
+- Thioulouse, J., Dray, S., Dufour, A.-B., Siberchicot, A., Jombart, T. y Pavoine, S. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. <https://doi.org/10.1007/978-1-4939-8850-1> Apéndice A.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+- Wasserstein, R. L. y Lazar, N. A. (2016). The ASA statement on p-values: context, process, and purpose. *The American Statistician* 70: 129–133. <https://doi.org/10.1080/00031305.2016.1154108>
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

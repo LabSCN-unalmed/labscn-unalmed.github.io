@@ -1,0 +1,462 @@
+---
+title: "¿El Pacífico se calienta o solo recuerda su pasado?"
+subtitle: "Sesión 24 · Series ecológicas: tendencia, filtros y autocorrelación temporal"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si una serie sube durante 25 años y el valor p es diminuto, ¿hay una tendencia?
+
+**Al terminar podrás:**
+
+1. Separar una serie en tendencia, componente suave y residuo, y decir qué hace cada filtro.
+2. Calcular e interpretar un correlograma temporal.
+3. Explicar por qué la autocorrelación vuelve demasiado optimista una regresión contra el tiempo, y corregirla.
+
+**Lecturas.** Principal: Simpson (2018), *Frontiers in Ecology and Evolution* 6: 149. Apoyo: L&L (2012) 12.1 a 12.3; Hyndman y Athanasopoulos (2021), *Forecasting: Principles and Practice*, 3.ª ed.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Intuición con ocho meses, 30 min · El índice ONI, 45 min · Taller con tu ventana, 25 min · Análisis con errores y cierre, 10 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac).
+
+```{r}
+#| label: paquetes
+library(ggplot2)   # gráficos
+library(readxl)    # leer archivos de Excel
+library(nlme)      # regresión con errores autocorrelacionados (viene con R)
+theme_set(theme_bw())
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se elige **tu** ventana de años en la sección 5, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+El Niño y La Niña cambian la lluvia en los Andes colombianos, y con ella los caudales, los incendios y la fenología del bosque. El **índice ONI** resume ese fenómeno en un número por mes: cuántos grados se aparta la temperatura superficial del mar, en una zona del Pacífico ecuatorial (Niño 3.4), de su promedio histórico.
+
+Hasta la sesión 23 los sitios eran, en principio, observaciones independientes. En una serie de tiempo no lo son: si este mes hay El Niño, lo más probable es que el próximo también. A esa memoria la llamamos **autocorrelación temporal**. Hoy veremos que ignorarla no da un error en R: da un valor p muy pequeño que no significa lo que parece.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Entre 1950 y 2016, ¿crees que el ONI muestra una tendencia a subir, a bajar o ninguna? ¿Cuántos meses crees que "dura" la memoria del índice?
+
+> Mi predicción:
+:::
+
+# Intuición con ocho meses
+
+## La autocorrelación a mano
+
+La temperatura de una quebrada, medida durante ocho meses:
+
+```{r}
+#| label: juguete
+temperatura <- c(14, 15, 17, 18, 18, 16, 15, 13)
+hoy    <- temperatura[1:7]
+manana <- temperatura[2:8]     # la misma serie, corrida un mes
+data.frame(hoy, manana)
+```
+
+Cada fila es un mes y el siguiente. Si los meses altos van seguidos de meses altos, las dos columnas se parecen. El coeficiente de autocorrelación de rezago 1 ($r_1$) mide ese parecido. Se calcula casi igual que una correlación, pero con la media y la varianza de la serie completa:
+
+$$r_k = \frac{\sum_{i=1}^{n-k} (y_i - \bar{y})(y_{i+k} - \bar{y})}{\sum_{i=1}^{n} (y_i - \bar{y})^2}$$
+
+```{r}
+#| label: juguete-r1
+desvio <- temperatura - mean(temperatura)
+r1 <- sum(desvio[1:7] * desvio[2:8]) / sum(desvio^2)
+
+c(a_mano = r1, con_acf = acf(temperatura, plot = FALSE)$acf[2])
+```
+
+La función `acf()` hace esta cuenta para todos los rezagos. En su salida, la posición 1 es el rezago 0 (siempre vale 1), y por eso el rezago 1 está en la posición 2.
+
+## Series que recuerdan inventan tendencias
+
+Simulemos dos tipos de series de 50 meses, **ninguna con tendencia**. En la primera cada mes es independiente. En la segunda, cada mes conserva el 90 % de la desviación del mes anterior y le suma algo de azar.
+
+```{r}
+#| label: fig-simuladas
+#| fig-cap: "Cuatro series sin memoria (arriba) y cuatro con memoria (abajo). Ninguna tiene tendencia real."
+#| fig-width: 9
+#| fig-height: 4.5
+simular <- function(memoria, n = 50) {
+  if (memoria == 0) rnorm(n) else as.numeric(arima.sim(list(ar = memoria), n = n))
+}
+
+set.seed(24)
+ejemplos <- expand.grid(mes = 1:50, serie = 1:4, memoria = c(0, 0.9))
+ejemplos$valor <- c(replicate(4, simular(0)), replicate(4, simular(0.9)))
+ejemplos$tipo <- ifelse(ejemplos$memoria == 0, "Sin memoria", "Con memoria (0.9)")
+ejemplos$tipo <- factor(ejemplos$tipo, levels = c("Sin memoria", "Con memoria (0.9)"))
+
+ggplot(ejemplos, aes(mes, valor)) +
+  geom_line(color = "grey40") +
+  geom_smooth(method = "lm", se = FALSE, color = "#440154", linewidth = 0.7) +
+  facet_grid(tipo ~ serie, scales = "free_y") +
+  labs(x = "Mes", y = "Valor simulado")
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+Si ajustamos una recta a 1000 series de cada tipo, ¿en qué porcentaje saldrá p < 0.05? Recuerda que ninguna tiene tendencia.
+
+> Sin memoria: ... %
+>
+> Con memoria: ... %
+:::
+
+```{r}
+#| label: falsos-positivos
+valor_p <- function(y) summary(lm(y ~ seq_along(y)))$coefficients[2, 4]
+
+set.seed(24)
+p_sin <- replicate(1000, valor_p(simular(0)))
+p_con <- replicate(1000, valor_p(simular(0.9)))
+
+c(sin_memoria = mean(p_sin < 0.05), con_memoria = mean(p_con < 0.05))
+```
+
+Sin memoria, la prueba se equivoca cerca del 5 % de las veces, como promete. Con memoria "encuentra" una tendencia inexistente en dos de cada tres series. La razón es que la prueba cree tener 50 datos independientes y tiene muchos menos.
+
+## ¿Cuántos datos tengo en realidad?
+
+Para una serie en la que la memoria se pierde poco a poco (un modelo autorregresivo de orden 1), una aproximación útil del **tamaño efectivo de muestra** es:
+
+$$n_{ef} \approx n \, \frac{1 - r_1}{1 + r_1}$$
+
+```{r}
+#| label: n-efectivo
+n_efectivo <- function(n, r1) n * (1 - r1) / (1 + r1)
+
+round(n_efectivo(50, c(0, 0.5, 0.9)), 1)
+```
+
+Con $r_1 = 0.9$, 50 meses informan sobre la media tanto como 2 o 3 meses independientes.
+
+# El índice ONI, 1950 a 2016
+
+El archivo `ENSO.xlsx` tiene una fila por año y una columna por trimestre móvil: `DJF` es diciembre-enero-febrero, `JFM` es enero-febrero-marzo, y así hasta `NDJ`.
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+buscar <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  if (file.exists(local)) return(local)
+  temporal <- file.path(tempdir(), archivo)
+  download.file(paste0(url_base, archivo), temporal, mode = "wb")
+  temporal
+}
+
+enso <- as.data.frame(read_excel(buscar("ENSO.xlsx")))
+head(enso, 3)
+```
+
+Para trabajar con la serie la pasamos a formato largo: un valor por mes, en orden.
+
+```{r}
+#| label: formato-largo
+# t() pone los meses en columnas para que as.numeric() los lea año por año
+oni <- data.frame(
+  tiempo = rep(enso$Year, each = 12) + (rep(1:12, times = nrow(enso)) - 0.5) / 12,
+  valor  = as.numeric(t(as.matrix(enso[, -1])))
+)
+oni <- oni[!is.na(oni$valor), ]   # el archivo termina a mediados de 2016
+nrow(oni)
+```
+
+::: {.callout-warning}
+## Lee la etiqueta antes de analizar
+
+Dos cosas ya le pasaron a esta serie antes de llegar a tus manos:
+
+- **Es una media móvil de tres meses.** Los meses vecinos comparten datos, así que una parte de la autocorrelación la fabricó el filtro.
+- **Es una anomalía contra promedios de 30 años que la NOAA actualiza cada cinco años.** Eso quita buena parte del calentamiento de largo plazo. Si no encontramos tendencia en el ONI, **no** podemos concluir que el océano no se calienta.
+:::
+
+## Tendencia
+
+```{r}
+#| label: fig-oni
+#| fig-cap: "Índice ONI. En color, los meses con anomalía de al menos 0.5 °C. La línea negra es la recta de mínimos cuadrados."
+#| fig-width: 9
+#| fig-height: 4
+oni$fase <- cut(oni$valor, c(-Inf, -0.45, 0.45, Inf),
+                labels = c("Frío (La Niña)", "Neutro", "Cálido (El Niño)"))
+
+ggplot(oni, aes(tiempo, valor)) +
+  geom_col(aes(fill = fase), width = 1 / 12) +
+  geom_smooth(method = "lm", se = FALSE, color = "black", linewidth = 0.7) +
+  scale_fill_viridis_d(end = 0.9) +
+  labs(x = "Año", y = "ONI (°C)", fill = NULL) +
+  theme(legend.position = "top")
+```
+
+```{r}
+#| label: tendencia-oni
+recta <- lm(valor ~ tiempo, data = oni)
+round(summary(recta)$coefficients, 4)
+```
+
+La pendiente es casi cero (0.009 °C por década) y p = 0.54. En los 67 años no hay evidencia de tendencia lineal, incluso sin corregir nada. Guarda este resultado, porque en la sección 6 un colega concluirá lo contrario con los mismos datos.
+
+## Filtros: mirar una escala a la vez
+
+Un filtro deja pasar unas variaciones y frena otras. Los dos más sencillos son:
+
+- **Media móvil.** Cada valor se reemplaza por el promedio de sus vecinos. Deja lo lento.
+- **Diferencia.** A cada valor se le resta el anterior. Deja lo rápido.
+
+```{r}
+#| label: fig-filtros
+#| fig-cap: "La misma serie vista con tres filtros."
+#| fig-width: 9
+#| fig-height: 6
+media_movil <- function(y, k) as.numeric(stats::filter(y, rep(1 / k, k), sides = 2))
+
+filtros <- rbind(
+  data.frame(tiempo = oni$tiempo, valor = oni$valor, filtro = "Original"),
+  data.frame(tiempo = oni$tiempo, valor = media_movil(oni$valor, 13), filtro = "Media móvil de 13 meses"),
+  data.frame(tiempo = oni$tiempo, valor = media_movil(oni$valor, 121), filtro = "Media móvil de 121 meses"),
+  data.frame(tiempo = oni$tiempo, valor = c(NA, diff(oni$valor)), filtro = "Diferencia de un mes")
+)
+filtros$filtro <- factor(filtros$filtro, levels = unique(filtros$filtro))
+
+ggplot(filtros, aes(tiempo, valor)) +
+  geom_hline(yintercept = 0, color = "grey70") +
+  geom_line(color = "#31688E") +
+  facet_wrap(~ filtro, ncol = 1, scales = "free_y") +
+  labs(x = "Año", y = "ONI (°C)")
+```
+
+La media de 13 meses conserva los eventos de El Niño y La Niña. La de 121 meses los borra y deja una ondulación de décadas. Observa también que la media móvil pierde datos en los dos extremos: con 121 meses se van cinco años de cada lado.
+
+::: {.callout-caution}
+## Un filtro también puede inventar
+
+Una media móvil aplicada a puro azar produce ondas que parecen ciclos. Es el **efecto Slutzky-Yule** (L&L 2012, sección 12.2). Míralo:
+:::
+
+```{r}
+#| label: fig-slutzky
+#| fig-cap: "Puro azar antes y después de una media móvil de 13 meses."
+#| fig-width: 9
+#| fig-height: 3.5
+set.seed(1927)
+azar <- rnorm(240)
+onda <- data.frame(mes = rep(1:240, 2),
+                   valor = c(azar, media_movil(azar, 13)),
+                   serie = rep(c("Azar", "Azar filtrado"), each = 240))
+
+ggplot(onda, aes(mes, valor)) +
+  geom_line(color = "#31688E") +
+  facet_wrap(~ serie, scales = "free_y") +
+  labs(x = "Mes", y = "Valor")
+```
+
+## Cuánto dura la memoria: el correlograma
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+El correlograma muestra $r_k$ para cada rezago $k$. ¿Qué forma esperas: que baje suavemente a cero, que caiga de golpe, o que se vuelva negativo? Si se vuelve negativo, ¿qué significaría en el Pacífico?
+
+> Mi predicción:
+:::
+
+```{r}
+#| label: fig-correlograma
+#| fig-cap: "Correlograma del ONI. Las líneas punteadas son los límites del 95 % para una serie sin memoria."
+#| fig-width: 8
+#| fig-height: 4
+correlograma <- function(y, max_rezago = 60) {
+  data.frame(rezago = 0:max_rezago,
+             r = as.numeric(acf(y, lag.max = max_rezago, plot = FALSE)$acf))
+}
+
+memoria_oni <- correlograma(oni$valor)
+limite <- 1.96 / sqrt(nrow(oni))
+
+ggplot(memoria_oni, aes(rezago, r)) +
+  geom_col(width = 0.4, fill = "#31688E") +
+  geom_hline(yintercept = c(-limite, limite), linetype = "dashed") +
+  scale_x_continuous(breaks = seq(0, 60, 12)) +
+  labs(x = "Rezago (meses)", y = "Autocorrelación")
+
+round(memoria_oni$r[memoria_oni$rezago %in% c(1, 3, 6, 9, 12, 24)], 2)
+```
+
+- La autocorrelación es 0.97 con el mes siguiente y todavía 0.45 a los seis meses. Hacia el mes 11 llega a cero.
+- Entre uno y dos años y medio es **negativa** (cerca de −0.25): después de El Niño suele venir La Niña.
+- ¿Cuánto de esto fabricó la media móvil de tres meses? Sobre puro azar, ese filtro produce $r_1 = 0.67$, $r_2 = 0.33$ y nada desde el rezago 3. Aquí $r_3 = 0.80$, así que la memoria es casi toda del océano.
+
+Los límites punteados suponen que no hay memoria en ningún rezago. Sirven para rechazar esa idea, no para decidir rezago por rezago cuál es "significativo".
+
+## Volver a la tendencia, ahora con memoria
+
+La función `gls()` ajusta la misma recta, pero deja que el error de cada mes dependa del error del mes anterior.
+
+```{r}
+#| label: gls
+oni$orden <- seq_len(nrow(oni))
+recta_memoria <- gls(valor ~ tiempo, data = oni,
+                     correlation = corAR1(form = ~ orden))
+
+error_estandar <- c(
+  minimos_cuadrados = summary(recta)$coefficients["tiempo", "Std. Error"],
+  con_memoria       = summary(recta_memoria)$tTable["tiempo", "Std.Error"]
+)
+round(error_estandar * 10, 3)                              # °C por década
+round(error_estandar[2] / error_estandar[1], 1)            # cuántas veces mayor
+round(n_efectivo(nrow(oni), memoria_oni$r[2]), 0)          # datos "independientes"
+```
+
+El error estándar se multiplica por nueve y los casi 800 meses equivalen a una docena de datos independientes. Es una aproximación, porque el ONI oscila y no solo "olvida", pero el mensaje se mantiene: tenemos muchísima menos información de la que sugiere el número de filas.
+
+# Taller: tu propia ventana de tiempo
+
+Imagina que tu tesis solo cubre 25 años. Tu número de documento decide cuáles.
+
+```{r}
+#| label: ventana
+set.seed(mi_documento %% .Machine$integer.max)
+mi_inicio <- sample(1950:1991, 1)
+mi_oni <- oni[oni$tiempo >= mi_inicio & oni$tiempo < mi_inicio + 25, ]
+
+c(desde = mi_inicio, hasta = mi_inicio + 24, meses = nrow(mi_oni))
+```
+
+**Pregunta 1 (predicción).** Antes de calcular nada, ubica tu ventana en la @fig-oni. ¿La recta subirá, bajará o quedará plana? ¿Qué evento, al comienzo o al final de la ventana, la va a inclinar?
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Ajusta la recta con `lm()` y con `gls()`. Anota pendiente (en °C por década), error estándar y valor p de cada una.
+
+```{r}
+#| label: taller-calculo
+mi_recta <- lm(valor ~ tiempo, data = mi_oni)
+round(summary(mi_recta)$coefficients, 4)
+
+# Completa: la misma recta con gls() y corAR1().
+# Pista: la tabla de resultados está en summary(objeto)$tTable
+```
+
+**Pregunta 3 (comparación).** ¿Cambia tu conclusión entre los dos modelos? Calcula el tamaño efectivo de tu ventana con `n_efectivo()` y explica con él la diferencia.
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Corre tu ventana cinco años hacia adelante o hacia atrás y repite. ¿La pendiente conserva el signo? ¿Qué dice eso sobre informar tendencias con ventanas cortas?
+
+```{r}
+#| label: taller-sensibilidad
+# Cambia mi_inicio por mi_inicio - 5 o mi_inicio + 5 (sin salirte de 1950 a 2015).
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Piensa en una variable de tu tesis que se mida en el tiempo (crecimiento de árboles, humedad del suelo, caudal, retroceso de una ladera). ¿Cuánto crees que dura su memoria y por qué proceso? ¿Cada cuánto medirías para que dos datos fueran casi independientes?
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega presentó este análisis en un seminario y concluyó: *"Entre 1970 y 1994 el Pacífico ecuatorial se calentó 0.3 °C por década (p < 0.001, n = 300). A este ritmo, en 2050 viviremos en un El Niño permanente."*
+
+```{r}
+#| label: fig-analisis-malo
+#| fig-cap: "Tendencia del colega (no la uses como modelo)."
+#| fig-width: 8
+#| fig-height: 4
+colega <- oni[oni$tiempo >= 1970 & oni$tiempo < 1995, ]
+
+ggplot(colega, aes(tiempo, valor)) +
+  geom_line(color = "grey50") +
+  geom_smooth(method = "lm", color = "firebrick", fill = "firebrick", alpha = 0.2) +
+  labs(x = "Año", y = "ONI (°C)", title = "El Pacífico se calienta")
+
+signif(summary(lm(valor ~ tiempo, data = colega))$coefficients, 3)
+```
+
+**Pregunta 6.** Hay al menos tres errores: uno en la prueba, uno en la elección de los datos y uno en la conclusión. Encuéntralos, explica cada uno en una o dos frases y corrige el análisis.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Periodo analizado | | | |
+| Filtro y ancho de la ventana (si aplica) | | | |
+| Forma de la tendencia (recta u otra) | | | |
+| Cómo traté la autocorrelación | | | |
+
+# Cierre
+
+- En una serie, los datos vecinos se parecen. Contar filas no es contar información.
+- Una regresión contra el tiempo que ignora la memoria encuentra tendencias donde no las hay.
+- Un filtro muestra una escala y oculta otras, y puede fabricar ondas a partir de azar.
+- El correlograma dice cuánto dura la memoria y si hay alternancia. En el ONI, la memoria se agota en unos 11 meses y luego cambia de signo.
+- Una recta es solo una forma posible de tendencia. Simpson (2018) muestra cómo dejar que los datos propongan la curva con modelos aditivos (GAM).
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar la recta de tu ventana y responder una pregunta como estas: ¿qué pasaría con tu valor p si midieras el ONI cada semana en vez de cada mes? ¿Por qué el correlograma se vuelve negativo? ¿Qué parte de la autocorrelación viene de la media móvil de tres meses?
+:::
+
+**Próxima sesión (25).** Periodicidad y discontinuidades: ¿cada cuánto se repite el ciclo y cuándo cambió el sistema? Trabajaremos con la oferta hídrica de Manizales.
+
+## Referencias {.unnumbered}
+
+- Hyndman, R. J. y Athanasopoulos, G. (2021). *Forecasting: Principles and Practice*, 3.ª ed. OTexts. <https://otexts.com/fpp3/>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 12.
+- Simpson, G. L. (2018). Modelling palaeoecological time series using generalised additive models. *Frontiers in Ecology and Evolution* 6: 149. <https://doi.org/10.3389/fevo.2018.00149>
+- Datos: índice ONI, Climate Prediction Center, NOAA; versión incluida en el sitio del curso.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

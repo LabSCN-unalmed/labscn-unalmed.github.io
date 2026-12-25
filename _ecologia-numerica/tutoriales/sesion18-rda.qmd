@@ -1,0 +1,500 @@
+---
+title: "¿Cuánto de la comunidad de peces explica el ambiente?"
+subtitle: "Sesión 18 · Análisis de redundancia (RDA) y pruebas por permutación"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Si conoces la altitud, la pendiente y la calidad del agua de un tramo del río, ¿cuánto sabes ya sobre sus peces?
+
+**Al terminar podrás:**
+
+1. Explicar la RDA como lo que es: muchas regresiones seguidas de una PCA.
+2. Ajustar una RDA en R con `vegan`, leer su triplot y decir qué porcentaje de la variación explica.
+3. Probar el modelo por permutación y justificar por qué se reporta el R² ajustado.
+
+**Lecturas.** Principal: NEwR (2018) 6.2 y 6.3.1 a 6.3.2.4. Apoyo: L&L (2012) 11.1; TEA (2018) 8.4.1; Legendre, Oksanen y ter Braak (2011), *Methods in Ecology and Evolution* 2: 269–277.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · RDA a mano con seis parcelas, 30 min · Doubs, 45 min · Taller con tu subconjunto, 30 min · Cierre, 5 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta algún paquete, instálalo una sola vez desde la consola con `install.packages(c("vegan", "ggplot2", "ggrepel", "patchwork"))`.
+
+```{r}
+#| label: paquetes
+library(vegan)       # ordenación, permutaciones y casi todo el curso
+library(ggplot2)     # gráficos
+library(ggrepel)     # rótulos que no se tapan
+library(patchwork)   # unir gráficos en una figura
+
+theme_set(theme_bw())   # el mismo aspecto para todos los gráficos
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+En las sesiones 14 a 17 ordenamos sitios **sin** decirle al método nada sobre el ambiente. Primero salía el gráfico y después buscábamos una explicación. Eso se llama ordenación no restringida.
+
+Hoy cambiamos la pregunta. Tenemos dos tablas de los mismos sitios: una de especies (la respuesta, **Y**) y una de variables ambientales (las explicativas, **X**). Queremos saber **qué parte de la variación de Y se puede predecir con X**, y si esa parte es mayor que la que saldría por azar. Los métodos que ordenan una tabla usando solo lo que otra puede explicar se llaman **canónicos** o **restringidos**.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+Piensa en el bosque, la cuenca o el suelo que estudias. Si midieras cuatro variables ambientales en cada parcela, ¿qué porcentaje de las diferencias en composición de especies crees que explicarían? ¿Qué dejarías por fuera?
+
+> Mi porcentaje y mi razón:
+:::
+
+# Intuición con seis parcelas y tres plantas
+
+## Primero, una regresión por especie
+
+```{r}
+#| label: juguete
+plantas <- data.frame(
+  helecho = c(1, 2, 4, 5, 7, 8),
+  palma   = c(2, 3, 3, 6, 5, 7),
+  pasto   = c(9, 7, 6, 5, 2, 1),
+  row.names = paste0("P", 1:6)
+)
+humedad <- c(10, 20, 30, 40, 50, 60)   # humedad del suelo (%)
+cbind(humedad, plantas)
+```
+
+En la sesión 6 ajustaste una regresión con una sola respuesta. Aquí hay tres respuestas, así que hacemos tres regresiones. Los puntos son lo observado y las líneas, lo que la humedad predice.
+
+```{r}
+#| label: fig-juguete
+#| fig-cap: "Una regresión por especie. Los puntos huecos sobre las líneas son los valores ajustados."
+#| fig-width: 8
+#| fig-height: 3.2
+largo <- data.frame(
+  humedad = rep(humedad, 3),
+  especie = rep(names(plantas), each = 6),
+  abundancia = unlist(plantas)
+)
+largo$ajustado <- unlist(lapply(plantas, function(y) fitted(lm(y ~ humedad))))
+
+ggplot(largo, aes(humedad, abundancia, colour = especie)) +
+  geom_line(aes(y = ajustado)) +
+  geom_segment(aes(xend = humedad, yend = ajustado), linetype = "dotted") +
+  geom_point(size = 2) +
+  geom_point(aes(y = ajustado), shape = 1, size = 2) +
+  facet_wrap(~ especie) +
+  scale_colour_viridis_d(end = 0.85, guide = "none") +
+  labs(x = "Humedad del suelo (%)", y = "Abundancia")
+```
+
+## Después, una PCA de lo ajustado
+
+La tabla de valores ajustados tiene el mismo tamaño que la original, pero solo contiene lo que la humedad puede explicar. La RDA es la PCA de esa tabla.
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+La tabla ajustada tiene tres columnas, pero todas salen de una sola variable explicativa. ¿Cuántos ejes con varianza mayor que cero tendrá su PCA?
+
+> Número de ejes:
+:::
+
+```{r}
+#| label: juguete-a-mano
+ajustados <- sapply(plantas, function(y) fitted(lm(y ~ humedad)))
+
+round(prcomp(ajustados)$sdev^2, 3)                     # varianza de cada eje
+
+# Parte de la varianza total que explica la humedad (R2 de la RDA)
+sum(apply(ajustados, 2, var)) / sum(apply(plantas, 2, var))
+```
+
+Con `vegan` es una sola línea. La fórmula se lee igual que en `lm()`: respuesta a la izquierda, explicativas a la derecha.
+
+```{r}
+#| label: juguete-rda
+rda(plantas ~ humedad)
+```
+
+Compara: la varianza total es 20.57, la restringida (`Constrained`) es 19.69 y su proporción, 0.958, es el R² que calculaste a mano. Hay **un solo eje canónico** (RDA1) porque hay una sola variable explicativa. Los ejes PC1 a PC3 son la PCA de los residuos: lo que la humedad no explicó.
+
+::: {.callout-warning}
+## ¿Cuántos ejes canónicos puede haber?
+
+Como máximo, el menor de estos tres números: variables explicativas, especies, y sitios menos uno. Si el modelo tiene casi tantas variables como sitios, la RDA explicará casi todo **aunque las variables no sirvan para nada**. Es el error que buscaremos en la sección 6.
+:::
+
+# El río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]      # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]   # mismos sitios, mismo orden
+```
+
+## Tres decisiones antes de ajustar
+
+1. **Transformar las especies.** La RDA conserva la distancia Euclidiana entre sitios, la misma que en la sesión 10 juntó la cabecera con el tramo contaminado. La transformación de Hellinger lo corrige.
+2. **Elegir pocas variables con sentido.** Usaremos dos de fisiografía, altitud (`alt`) y pendiente (`slo`, que en estos datos ya viene en logaritmo), y dos de calidad del agua, oxígeno disuelto (`oxy`) y demanda bioquímica de oxígeno (`bdo`, alta cuando hay contaminación orgánica).
+3. **Dejar por fuera la distancia a la fuente (`das`).** Es la posición del sitio, no una condición que el pez perciba. La retomaremos en la sesión 20.
+
+No hace falta estandarizar **X**: como en cualquier regresión, cambiar las unidades de una variable explicativa cambia su coeficiente, pero no los valores ajustados.
+
+```{r}
+#| label: rda-doubs
+peces_hel <- decostand(peces, method = "hellinger")
+
+modelo <- rda(peces_hel ~ alt + slo + oxy + bdo, data = ambiente)
+modelo
+```
+
+## R² y R² ajustado
+
+```{r}
+#| label: r2
+RsquareAdj(modelo)
+```
+
+Las cuatro variables explican el 61 % de la variación de la comunidad, pero el valor que se reporta es el **ajustado: 55 %**. El R² crudo sube siempre que se agrega una variable, incluso una inventada. Hagámoslo a propósito.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+Vamos a agregar al modelo hasta 20 columnas de números al azar. ¿Qué les pasará al R² y al R² ajustado?
+
+> R²:
+>
+> R² ajustado:
+:::
+
+```{r}
+#| label: fig-ruido
+#| fig-cap: "R² crudo y ajustado al agregar variables sin ningún significado ecológico."
+#| fig-width: 7
+#| fig-height: 3.8
+set.seed(1)
+ruido <- as.data.frame(matrix(rnorm(29 * 20), nrow = 29))
+buenas <- ambiente[, c("alt", "slo", "oxy", "bdo")]
+
+r2_con_ruido <- function(k) {
+  X <- cbind(buenas, ruido[, seq_len(k), drop = FALSE])
+  r2 <- RsquareAdj(rda(peces_hel ~ ., data = X))
+  data.frame(k = k, valor = c(r2$r.squared, r2$adj.r.squared),
+             medida = c("R² crudo", "R² ajustado"))
+}
+curva <- do.call(rbind, lapply(0:20, r2_con_ruido))
+
+ggplot(curva, aes(k, valor, colour = medida)) +
+  geom_line() + geom_point() +
+  scale_colour_viridis_d(end = 0.7) +
+  ylim(0, 1) +
+  labs(x = "Variables al azar agregadas", y = "Proporción explicada", colour = NULL)
+```
+
+Con 20 columnas de ruido, el R² crudo llega a 0.91 y el ajustado baja a 0.38. El crudo premia la cantidad de variables; el ajustado descuenta lo que se explicaría por azar.
+
+## ¿Es más de lo que daría el azar?
+
+La hipótesis nula es que no hay relación entre las especies y el ambiente. Si es cierta, da igual a qué sitio le toque cada fila de especies. Entonces podemos **barajar los sitios** muchas veces, recalcular el estadístico F y ver dónde cae el F real. Es la prueba que escribiste a mano en la sesión 5, ahora con muchas especies a la vez:
+
+$$F = \frac{\text{varianza explicada} / m}{\text{varianza residual} / (n - m - 1)}$$
+
+donde $m$ es el número de variables explicativas y $n$ el de sitios.
+
+```{r}
+#| label: permutacion-a-mano
+X <- as.matrix(buenas)
+n <- nrow(X)
+m <- ncol(X)
+
+f_rda <- function(Y) {
+  ajuste <- lm(as.matrix(Y) ~ X)
+  centrado <- scale(Y, center = TRUE, scale = FALSE)
+  sc_total <- sum(centrado^2)
+  sc_resid <- sum(residuals(ajuste)^2)
+  ((sc_total - sc_resid) / m) / (sc_resid / (n - m - 1))
+}
+
+f_real <- f_rda(peces_hel)
+set.seed(18)
+f_azar <- replicate(999, f_rda(peces_hel[sample(n), ]))
+
+f_real
+(sum(f_azar >= f_real) + 1) / (999 + 1)   # valor p
+```
+
+```{r}
+#| label: fig-permutacion
+#| fig-cap: "Distribución de F cuando se barajan los sitios. La línea roja es el F de los datos reales."
+#| fig-width: 7
+#| fig-height: 3.5
+ggplot(data.frame(f = f_azar), aes(f)) +
+  geom_histogram(bins = 40, fill = viridisLite::viridis(1, begin = 0.4), colour = "white") +
+  geom_vline(xintercept = f_real, colour = "firebrick", linewidth = 1) +
+  labs(x = "F", y = "Número de permutaciones")
+```
+
+Ninguna de las 999 barajadas se acerca al F real (9.49). El valor p es 1/1000 = 0.001, el **menor posible con 999 permutaciones**; por eso no se escribe "p = 0". `vegan` hace lo mismo con `anova()`:
+
+```{r}
+#| label: anova-global
+set.seed(18)
+anova(modelo, permutations = 999)
+```
+
+Solo si esta prueba global es significativa tiene sentido seguir con los ejes y las variables.
+
+```{r}
+#| label: anova-detalle
+set.seed(18)
+anova(modelo, by = "axis", permutations = 999)     # ¿cuántos ejes interpretar?
+anova(modelo, by = "margin", permutations = 999)   # aporte de cada variable, dadas las otras
+```
+
+Los dos primeros ejes son claros. En la prueba marginal, la pendiente no aporta nada significativo **una vez que ya están las otras tres**. Eso no quiere decir que la pendiente no importe para los peces: está muy ligada a la altitud, y lo que explica ya lo explicó ella. En la sesión 19 separamos esas partes.
+
+## Leer el triplot
+
+Un triplot muestra tres cosas a la vez: sitios, especies y variables ambientales.
+
+```{r}
+#| label: funcion-triplot
+#| code-fold: true
+#| code-summary: "Función triplot_gg(): dibuja un triplot con ggplot2"
+# modelo: resultado de rda() o cca(); escala: 1 (sitios) o 2 (especies)
+# n_especies: cuántas especies rotular, empezando por las más alejadas del origen
+triplot_gg <- function(modelo, escala = 2, n_especies = 12, titulo = NULL) {
+  p <- scores(modelo, display = c("wa", "sp", "bp"), choices = 1:2, scaling = escala)
+  a_tabla <- function(m) {
+    data.frame(x = m[, 1], y = m[, 2], nombre = rownames(m))
+  }
+  sitios   <- a_tabla(p$sites)
+  especies <- a_tabla(p$species)
+  flechas  <- a_tabla(p$biplot)
+
+  # Las flechas ambientales solo indican dirección: se alargan para que se vean
+  alto <- max(abs(c(sitios$x, sitios$y, especies$x, especies$y)))
+  k <- 0.8 * alto / max(abs(c(flechas$x, flechas$y)))
+  flechas$x <- flechas$x * k
+  flechas$y <- flechas$y * k
+
+  lejos <- order(especies$x^2 + especies$y^2, decreasing = TRUE)
+  rotulos <- especies[head(lejos, n_especies), ]
+  pct <- 100 * modelo$CCA$eig[1:2] / modelo$tot.chi
+  ejes <- names(modelo$CCA$eig)[1:2]
+  sitios$orden <- as.numeric(sitios$nombre)
+
+  ggplot() +
+    geom_hline(yintercept = 0, colour = "grey80") +
+    geom_vline(xintercept = 0, colour = "grey80") +
+    geom_point(data = sitios, aes(x, y, colour = orden), size = 2) +
+    geom_text_repel(data = sitios, aes(x, y, label = nombre, colour = orden),
+                    size = 3, show.legend = FALSE, max.overlaps = Inf) +
+    geom_point(data = especies, aes(x, y), shape = 3, colour = "grey45") +
+    geom_text_repel(data = rotulos, aes(x, y, label = nombre), size = 3,
+                    fontface = "italic", colour = "grey25", max.overlaps = Inf) +
+    geom_segment(data = flechas, aes(x = 0, y = 0, xend = x, yend = y),
+                 arrow = arrow(length = unit(0.2, "cm")), colour = "firebrick") +
+    geom_text_repel(data = flechas, aes(x, y, label = nombre),
+                    colour = "firebrick", fontface = "bold", max.overlaps = Inf) +
+    scale_colour_viridis_c(end = 0.85) +
+    coord_equal() +
+    labs(x = sprintf("%s (%.1f %% del total)", ejes[1], pct[1]),
+         y = sprintf("%s (%.1f %% del total)", ejes[2], pct[2]),
+         colour = "Sitio", title = titulo)
+}
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (4)
+
+¿Hacia dónde apuntarán las flechas de `oxy` y `bdo`, una respecto a la otra? ¿Cerca de qué flecha quedará la trucha (`Satr`)?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: fig-triplot
+#| fig-cap: "Triplots de la RDA de los peces del Doubs. Izquierda, escalamiento 1; derecha, escalamiento 2. Los números son los sitios, de la cabecera (1) a la desembocadura (30)."
+#| fig-width: 11
+#| fig-height: 6.5
+triplot_gg(modelo, escala = 1, titulo = "Escalamiento 1: sitios") +
+  triplot_gg(modelo, escala = 2, titulo = "Escalamiento 2: especies") +
+  plot_layout(guides = "collect") & theme(legend.position = "bottom")
+```
+
+| Pregunta | Escalamiento | Cómo se lee |
+|---|---|---|
+| ¿Qué sitios tienen comunidades parecidas? | 1 | Distancia entre los puntos de sitios |
+| ¿Qué especies varían juntas? | 2 | Ángulo entre especies vistas desde el origen |
+| ¿Qué especie responde a qué variable? | 1 o 2 | Ángulo entre la especie y la flecha roja: agudo, relación positiva; recto, sin relación; obtuso, negativa |
+
+El primer eje (43 % de la variación total) separa la parte alta, inclinada y oxigenada, con trucha (`Satr`), piscardo (`Phph`) y locha (`Neba`), de la parte baja. El segundo (10 %) separa los sitios contaminados 23 a 25, del lado de `bdo`, de los tramos medios con más especies.
+
+::: {.callout-caution}
+## Un triplot muestra asociaciones, no causas
+
+Altitud, pendiente, oxígeno y temperatura cambian juntos río abajo. Que `Satr` apunte hacia `alt` no prueba que la altitud la favorezca: puede ser el agua fría, que no medimos. La RDA dice **cuánto** se asocia la comunidad con lo medido, no **por qué**.
+:::
+
+# Taller: tu propio tramo del río
+
+Trabajas con 20 de los 29 sitios con peces, elegidos con tu número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- as.character(sort(as.integer(sample(rownames(peces), 20))))
+mis_sitios
+
+mis_peces <- peces[mis_sitios, ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]   # quita especies ausentes en tu tramo
+mi_ambiente <- ambiente[mis_sitios, ]
+
+dim(mis_peces)
+```
+
+**Pregunta 1 (predicción).** Elige **tres** variables ambientales (sin contar `das`) y justifica cada una con un mecanismo: ¿qué le haría a un pez? Antes de ajustar, escribe el R² ajustado que esperas y si será mayor o menor que el 55 % del río completo.
+
+> Respuesta:
+
+**Pregunta 2 (cálculo).** Ajusta tu RDA, obtén el R² ajustado y haz la prueba global y la de ejes.
+
+```{r}
+#| label: taller-calculo
+mis_peces_hel <- decostand(mis_peces, method = "hellinger")
+
+# Cambia las variables por las tuyas:
+# mi_modelo <- rda(mis_peces_hel ~ ... + ... + ..., data = mi_ambiente)
+# RsquareAdj(mi_modelo)
+# anova(mi_modelo)
+# anova(mi_modelo, by = "axis")
+```
+
+**Pregunta 3 (triplot).** Dibuja el triplot con `triplot_gg(mi_modelo)`. Elige **un sitio** de tu subconjunto que quede en un lugar que no esperabas y explica su posición mirando sus abundancias y sus variables en las tablas originales.
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Repite el modelo con las abundancias **sin** transformar. ¿Qué especies dominan ahora el triplot y qué tienen en común? ¿Cambia tu conclusión?
+
+```{r}
+#| label: taller-sensibilidad
+# Mismo modelo con mis_peces en lugar de mis_peces_hel.
+# Pista: compara con sort(apply(mis_peces, 2, var), decreasing = TRUE)
+```
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** En tu tesis, ¿cuáles serían tu tabla **Y** y tu tabla **X**? Nombra una variable que casi seguro importa y no vas a medir, y di en qué parte de la salida de la RDA aparecería su efecto.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Un colega muestreó solo 14 sitios y presentó este resultado: *"Las variables ambientales explican el 92 % de la composición de peces. El ambiente determina casi por completo la comunidad y queda muy poco espacio para otros factores."*
+
+```{r}
+#| label: analisis-malo
+set.seed(1)
+sitios_colega <- sample(nrow(peces), 14)
+modelo_colega <- rda(peces_hel[sitios_colega, ] ~ .,
+                     data = ambiente[sitios_colega, -1])
+modelo_colega$CCA$tot.chi / modelo_colega$tot.chi   # "92 %"
+```
+
+**Pregunta 6.** Encuentra el error y explica en dos o tres frases por qué la conclusión no se sostiene. Pista: cuenta sitios y variables, y repite el cálculo cambiando las variables reales por diez columnas de `rnorm()`. Después propón un modelo defendible para esos 14 sitios y reporta la medida correcta.
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+Copia esta tabla en tu entrega y complétala. Cada decisión debe poder defenderse en voz alta.
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Transformación de las especies | | | |
+| Variables explicativas incluidas | | | |
+| Variables dejadas por fuera | `das`, ... | | |
+| Medida reportada (R² o R² ajustado) | | | |
+| Número de ejes interpretados | | | |
+| Escalamiento del triplot | | | |
+
+# Cierre
+
+- La RDA ajusta una regresión por especie y hace una PCA de los valores ajustados. Los ejes canónicos muestran solo lo que las variables explican.
+- El R² crudo sube con cualquier variable, incluso con ruido. Se reporta el R² ajustado.
+- La prueba por permutación baraja los sitios. Primero la prueba global; si es significativa, los ejes y las variables.
+- Con especies, la RDA necesita una transformación previa, como Hellinger, porque trabaja con distancias Euclidianas.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu triplot y responder una pregunta como estas: ¿qué le pasaría a tu R² ajustado si agregas una variable inútil? ¿Por qué tu valor p no puede ser menor que 0.001? Señala una especie y una flecha: ¿qué dice el ángulo entre ellas?
+:::
+
+**Próxima sesión (19).** RDA parcial, selección de variables y partición de la variación: ¿cuánto es calidad del agua, cuánto es fisiografía y cuánto no se puede separar?
+
+## Referencias {.unnumbered}
+
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 6.
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Cap. 11.
+- Legendre, P., Oksanen, J. y ter Braak, C. J. F. (2011). Testing the significance of canonical axes in redundancy analysis. *Methods in Ecology and Evolution* 2: 269–277. <https://doi.org/10.1111/j.2041-210X.2010.00078.x>
+- Thioulouse, J. et al. (2018). *Multivariate Analysis of Ecological Data with ade4*. Springer. Cap. 8.
+- Verneaux, J. (1973). *Cours d'eau de Franche-Comté (Massif du Jura). Recherches écologiques sur le réseau hydrographique du Doubs*. Tesis, Université de Besançon.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```

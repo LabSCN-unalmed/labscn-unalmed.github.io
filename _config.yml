@@ -9,7 +9,7 @@ subtitle: Universidad Nacional de Colombia - Sede Medellín
 simple_search: https://www.google.com/search
 description: Facultad de Ciencias - Escuela de Geociencias
 baseurl: ""
-exclude: [vendor]
+exclude: [vendor, "_ecologia-numerica/tutoriales/*.qmd"]
 
 collections:
   cartografia-digital:

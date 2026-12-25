@@ -1,0 +1,435 @@
+---
+title: "¿Agua limpia o agua de montaña?"
+subtitle: "Sesión 19 · RDA parcial, selección de variables y partición de la variación"
+author: "Ecología Numérica · Universidad Nacional de Colombia, Sede Medellín"
+lang: es
+date: today
+date-format: long
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    code-copy: true
+    code-tools: true
+    embed-resources: true
+    df-print: kable
+    html-math-method: mathml
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-tip appearance="simple"}
+## Antes de empezar
+
+**Pregunta de la sesión.** Río arriba el agua es más limpia **y** el cauce es más alto e inclinado. ¿Los peces cambian por la calidad del agua, por la fisiografía o por algo que no se puede separar?
+
+**Al terminar podrás:**
+
+1. Medir el efecto de un grupo de variables descontando el de otro (RDA parcial).
+2. Seleccionar variables con un procedimiento que no se deje engañar por el ruido.
+3. Partir la variación en fracciones, dibujarlas e interpretar la fracción compartida.
+
+**Lecturas.** Principal: Blanchet, Legendre y Borcard (2008), *Ecology* 89: 2623–2632. Apoyo: L&L (2012) 10.3 y 11.1; NEwR (2018) 6.3.2.5, 6.3.2.6 y 6.3.2.8; Lai et al. (2022), *Methods in Ecology and Evolution* 13: 782–788.
+
+**Distribución del tiempo (2 h).** Pregunta y predicción, 10 min · Efecto parcial con ocho sitios, 25 min · Doubs, 45 min · Taller con tu subconjunto, 25 min · Propuesta del proyecto y cierre, 15 min.
+:::
+
+# Preparación
+
+Abre la carpeta del curso en Positron y guarda este archivo dentro. Ejecuta las celdas una a una con `Ctrl + Enter` (`Cmd + Enter` en Mac). Si te falta algún paquete, instálalo una sola vez desde la consola con `install.packages(c("vegan", "ggplot2", "ggrepel", "patchwork"))`.
+
+```{r}
+#| label: paquetes
+library(vegan)       # ordenación, permutaciones y casi todo el curso
+library(ggplot2)     # gráficos
+library(ggrepel)     # rótulos que no se tapan
+library(patchwork)   # unir gráficos en una figura
+
+theme_set(theme_bw())   # el mismo aspecto para todos los gráficos
+```
+
+::: {.callout-important}
+## Tu número de documento
+
+Cambia el número de abajo por tu número de documento. Con él se eligen **tus** datos en el taller, así que tus resultados no serán iguales a los de tus compañeros ni a los de un libro o una IA.
+:::
+
+```{r}
+#| label: documento
+mi_documento <- 1017000000   # <-- cámbialo por el tuyo
+```
+
+# La pregunta ecológica
+
+Supón que la autoridad ambiental te pregunta si vale la pena construir una planta de tratamiento para recuperar los peces del río. Si la comunidad depende de la **calidad del agua**, la planta sirve. Si depende de la **altitud, la pendiente y el caudal**, ninguna planta cambiará la montaña.
+
+El problema es que las dos cosas varían juntas. En ecología esto es lo normal: el suelo cambia con el relieve, la lluvia con la altitud, el uso de la tierra con la pendiente. Hoy no vamos a hacer desaparecer esa correlación. Vamos a **medir cuánto de lo explicado es propio de cada grupo y cuánto es compartido**.
+
+::: {.callout-note}
+## Predice antes de ejecutar (1)
+
+En el Doubs, ¿qué crees que será mayor: lo que explica solo la calidad del agua, lo que explica solo la fisiografía, o lo que explican las dos sin que se pueda separar? Ordena las tres de mayor a menor.
+
+> Mi orden:
+:::
+
+# Intuición con ocho sitios y una especie
+
+Ocho quebradas, una especie de insecto acuático y dos variables correlacionadas: a mayor altitud, menor temperatura.
+
+```{r}
+#| label: juguete
+altitud     <- c(800, 1000, 1200, 1400, 1600, 1800, 2000, 2200)
+temperatura <- c(24.5, 21.8, 22.6, 19.4, 19.9, 17.0, 17.6, 14.7)
+insecto     <- c(3, 8, 6, 13, 11, 17, 15, 21)
+
+cor(altitud, temperatura)
+```
+
+::: {.callout-note}
+## Predice antes de ejecutar (2)
+
+El insecto aumenta con la altitud. Si descontamos lo que la temperatura ya explica, ¿quedará algo para la altitud?
+
+> Mi predicción:
+:::
+
+Descontar es hacer dos regresiones y quedarse con los **residuos**, es decir, con lo que la temperatura no pudo explicar ni del insecto ni de la altitud.
+
+```{r}
+#| label: fig-juguete
+#| fig-cap: "Izquierda: insecto contra altitud. Derecha: la misma relación después de descontar la temperatura en ambos ejes."
+#| fig-width: 8
+#| fig-height: 3.5
+res_insecto <- resid(lm(insecto ~ temperatura))
+res_altitud <- resid(lm(altitud ~ temperatura))
+
+g1 <- ggplot(data.frame(altitud, insecto, temperatura),
+             aes(altitud, insecto, colour = temperatura)) +
+  geom_smooth(method = "lm", se = FALSE, colour = "grey60") +
+  geom_point(size = 3) +
+  scale_colour_viridis_c() +
+  labs(x = "Altitud (m)", y = "Insectos", colour = "Temp. (°C)", title = "Sin descontar")
+
+g2 <- ggplot(data.frame(res_altitud, res_insecto, temperatura),
+             aes(res_altitud, res_insecto, colour = temperatura)) +
+  geom_smooth(method = "lm", se = FALSE, colour = "grey60") +
+  geom_point(size = 3) +
+  scale_colour_viridis_c() +
+  ylim(-9, 9) +   # misma amplitud vertical que el gráfico de la izquierda
+  labs(x = "Altitud (residuos)", y = "Insectos (residuos)",
+       colour = "Temp. (°C)", title = "Descontando la temperatura")
+
+g1 + g2 + plot_layout(guides = "collect")
+```
+
+La relación tan clara de la izquierda queda casi plana a la derecha: una vez que se conoce la temperatura, la altitud ya no agrega casi nada. Las cuentas se pueden repartir así:
+
+```{r}
+#| label: juguete-particion
+r2 <- function(...) summary(lm(...))$r.squared
+r2_alt   <- r2(insecto ~ altitud)
+r2_temp  <- r2(insecto ~ temperatura)
+r2_ambas <- r2(insecto ~ altitud + temperatura)
+
+round(c(solo_altitud     = r2_ambas - r2_temp,
+        solo_temperatura = r2_ambas - r2_alt,
+        compartido       = r2_alt + r2_temp - r2_ambas,
+        sin_explicar     = 1 - r2_ambas), 3)
+```
+
+Cada variable por separado parece explicarlo casi todo, pero la mayor parte es **compartida**: con estos ocho sitios no hay forma de atribuírsela a una o a la otra. No es un defecto del método; es lo que los datos permiten decir. (Aquí usamos R² crudo para que las cuentas se vean; con datos reales se usa el ajustado.)
+
+# El río Doubs
+
+```{r}
+#| label: datos
+# Si tienes la carpeta bases_datos junto a este archivo, se usa la copia local;
+# si no, se descarga del sitio del curso.
+url_base <- "https://labscn-unalmed.github.io/ecologia-numerica/bases_datos/"
+leer <- function(archivo) {
+  local <- file.path("bases_datos", archivo)
+  fuente <- if (file.exists(local)) local else paste0(url_base, archivo)
+  read.csv2(fuente, row.names = 1)
+}
+
+peces <- leer("peces.csv")
+ambiente <- leer("ambientales.csv")
+
+# Unidades reales (sesión 2): el archivo guarda varias columnas multiplicadas por 10 o por 100
+ambiente <- transform(ambiente,
+  flo = flo / 100, pho = pho / 100, nit = nit / 100, amm = amm / 100,
+  oxy = oxy / 10,  bdo = bdo / 10)
+
+peces <- peces[rowSums(peces) > 0, ]      # el sitio 8 no tiene peces
+ambiente <- ambiente[rownames(peces), ]   # mismos sitios, mismo orden
+```
+
+```{r}
+#| label: grupos
+peces_hel <- decostand(peces, method = "hellinger")
+
+fisiografia <- ambiente[, c("alt", "slo", "flo")]    # altitud, pendiente, caudal
+quimica     <- ambiente[, c("pH", "har", "pho", "nit", "amm", "oxy", "bdo")]
+```
+
+La distancia a la fuente (`das`) queda por fuera porque es una posición, no una condición del cauce o del agua.
+
+## RDA parcial
+
+En la fórmula de `vegan`, lo que va dentro de `Condition()` se descuenta antes de ajustar el resto. Es lo mismo que hicimos con los residuos.
+
+```{r}
+#| label: rda-parcial
+parcial <- rda(peces_hel ~ pH + har + pho + nit + amm + oxy + bdo +
+                 Condition(alt + slo + flo), data = ambiente)
+parcial
+```
+
+La salida ahora tiene tres partes: `Conditional` (40 %, lo que explica la fisiografía y se retiró), `Constrained` (32 %, lo que la química agrega) y `Unconstrained` (29 %, sin explicar).
+
+```{r}
+#| label: rda-parcial-prueba
+set.seed(19)
+anova(parcial, permutations = 999)
+RsquareAdj(parcial)$adj.r.squared
+```
+
+Aun descontando altitud, pendiente y caudal, la química explica una parte significativa de la comunidad: 23 % (ajustado).
+
+## Colinealidad
+
+Con diez variables que cambian juntas río abajo, los coeficientes individuales no son confiables. El **factor de inflación de la varianza** (VIF) dice cuánto se repite cada variable en las otras.
+
+```{r}
+#| label: vif
+completo <- rda(peces_hel ~ ., data = ambiente[, -1])   # todo menos das
+sort(round(vif.cca(completo), 1), decreasing = TRUE)
+```
+
+Como guía, un VIF mayor que 10 indica una colinealidad fuerte. Aquí hay varios, encabezados por el amonio y el fosfato, que viajan juntos en las aguas residuales. Conviene un modelo más corto.
+
+## Selección hacia adelante, con dos frenos
+
+La selección hacia adelante agrega de a una la variable que más explica. Usada sin cuidado escoge ruido. Blanchet, Legendre y Borcard (2008) proponen dos frenos:
+
+1. **Prueba global primero.** Si el modelo con todas las variables no es significativo, no se selecciona nada.
+2. **Doble criterio de parada.** Una variable entra solo si es significativa **y** si el R² ajustado del modelo no supera el del modelo completo.
+
+`ordiR2step()` aplica el segundo; el primero te toca a ti.
+
+::: {.callout-note}
+## Predice antes de ejecutar (3)
+
+De las diez variables, ¿cuántas crees que quedarán? ¿Cuál entrará primero?
+
+> Respuesta:
+:::
+
+```{r}
+#| label: seleccion
+set.seed(19)
+anova(completo, permutations = 999)          # freno 1
+
+vacio <- rda(peces_hel ~ 1, data = ambiente[, -1])
+set.seed(19)
+elegido <- ordiR2step(vacio, scope = formula(completo), trace = FALSE)   # freno 2
+elegido$anova
+```
+
+Tres variables bastan: altitud, oxígeno y demanda bioquímica de oxígeno. Alcanzan un R² ajustado de 0.54, contra 0.56 del modelo con las diez.
+
+```{r}
+#| label: vif-elegido
+round(vif.cca(elegido), 1)
+```
+
+::: {.callout-caution}
+## "No seleccionada" no significa "sin importancia"
+
+El caudal no entró porque la altitud ya contaba casi lo mismo. Con otro conjunto de sitios podría entrar el caudal y quedarse por fuera la altitud. La selección da un modelo corto y útil, no una lista de causas.
+:::
+
+## Partición de la variación
+
+`varpart()` hace a la vez las cuentas del juguete, con R² ajustado.
+
+```{r}
+#| label: varpart
+particion <- varpart(peces_hel, fisiografia, quimica)
+particion$part$indfract
+```
+
+```{r}
+#| label: fig-venn
+#| fig-cap: "Partición de la variación de los peces del Doubs (R² ajustado, en %)."
+#| fig-width: 7
+#| fig-height: 4
+venn_gg <- function(particion, nombres) {
+  f <- 100 * particion$part$indfract$Adj.R.square   # solo X1, solo X2, compartida, residuo
+  angulo <- seq(0, 2 * pi, length.out = 200)
+  circulo <- function(x0, grupo) {
+    data.frame(x = x0 + 1.5 * cos(angulo), y = 1.5 * sin(angulo), grupo = grupo)
+  }
+  circulos <- rbind(circulo(-0.85, nombres[1]), circulo(0.85, nombres[2]))
+  textos <- data.frame(x = c(-1.45, 1.45, 0), y = 0, valor = sprintf("%.1f %%", f[1:3]))
+  ggplot(circulos, aes(x, y)) +
+    geom_polygon(aes(fill = grupo), alpha = 0.45, colour = "grey30") +
+    geom_text(data = textos, aes(label = valor), size = 5) +
+    annotate("text", x = c(-1.3, 1.3), y = 1.8, label = nombres, fontface = "bold") +
+    annotate("text", x = 0, y = -1.85, label = sprintf("Sin explicar: %.1f %%", f[4])) +
+    scale_fill_viridis_d(begin = 0.25, end = 0.8, guide = "none") +
+    coord_equal(xlim = c(-2.8, 2.8), ylim = c(-2, 2)) +
+    theme_void()
+}
+venn_gg(particion, c("Fisiografía", "Química"))
+```
+
+Lo propio de la química (23 %) es casi tres veces lo propio de la fisiografía (8 %), pero la fracción más grande de lo explicado es la **compartida** (25 %).
+
+Las fracciones propias se pueden probar, porque cada una es una RDA parcial. La compartida **no**, porque no sale de ajustar un modelo sino de restar.
+
+```{r}
+#| label: probar-fracciones
+set.seed(19)
+anova(rda(peces_hel, quimica, fisiografia))   # solo química
+anova(rda(peces_hel, fisiografia, quimica))   # solo fisiografía
+```
+
+::: {.callout-warning}
+## La fracción compartida no es una interacción
+
+"Compartido" quiere decir que las dos tablas explican **lo mismo**, porque están correlacionadas. Una interacción es otra cosa: que el efecto de la contaminación dependa de la altitud. La fracción compartida incluso puede dar negativa, y entonces se interpreta como cero.
+:::
+
+::: {.callout-tip}
+## Las letras cambian de un texto a otro
+
+En NEwR y en versiones anteriores de `vegan`, la fracción compartida es la **[b]**. En la salida de arriba es la **[c]**. Mira siempre el rótulo: la fracción sin grados de libertad (`Df = 0`) y no comprobable es la compartida.
+:::
+
+# Taller: tu propio tramo del río
+
+Trabajas con 22 de los 29 sitios con peces, elegidos con tu número de documento.
+
+```{r}
+#| label: subconjunto
+set.seed(mi_documento %% .Machine$integer.max)
+mis_sitios <- as.character(sort(as.integer(sample(rownames(peces), 22))))
+mis_sitios
+
+mis_peces <- peces[mis_sitios, ]
+mis_peces <- mis_peces[, colSums(mis_peces) > 0]
+mis_peces_hel <- decostand(mis_peces, method = "hellinger")
+mi_ambiente <- ambiente[mis_sitios, ]
+```
+
+**Pregunta 1 (predicción).** Mira qué sitios te tocaron. ¿Tienes los contaminados (23 a 25)? ¿Tienes la cabecera (1 a 7)? Según eso, ¿la fracción propia de la química será mayor o menor que el 23 % del río completo?
+
+> Respuesta:
+
+**Pregunta 2 (selección).** Haz la prueba global con las diez variables (sin `das`) y, si pasa, la selección con `ordiR2step()`. ¿Salen las mismas tres variables?
+
+```{r}
+#| label: taller-seleccion
+# mi_completo <- rda(mis_peces_hel ~ ., data = mi_ambiente[, -1])
+# ...
+```
+
+> Respuesta:
+
+**Pregunta 3 (partición).** Con 22 sitios, diez variables son muchas. Elige **dos** variables de fisiografía y **dos** de química, justifícalas y calcula la partición. Dibújala con `venn_gg()` y prueba las fracciones propias.
+
+```{r}
+#| label: taller-particion
+# mi_particion <- varpart(mis_peces_hel, mi_ambiente[, c("...", "...")],
+#                         mi_ambiente[, c("...", "...")])
+```
+
+> Respuesta:
+
+**Pregunta 4 (sensibilidad).** Cambia **una** de tus cuatro variables por otra del mismo grupo y repite. ¿Qué fracción cambió más? Explícalo con la correlación entre las variables que cambiaste y las que dejaste.
+
+> Respuesta:
+
+**Pregunta 5 (terreno).** Escribe un párrafo para la autoridad ambiental, sin usar las palabras "fracción", "R²" ni "significativo", en el que respondas si la planta de tratamiento podría cambiar la comunidad de peces y qué tan segura es tu respuesta.
+
+> Respuesta:
+
+# Un análisis con errores
+
+Una colega calculó 15 índices de una imagen satelital para los 29 sitios y presentó esto: *"La selección hacia adelante identificó tres índices significativos que explican el 20 % de la comunidad de peces (R² ajustado). Recomendamos monitorear el río con satélite."*
+
+```{r}
+#| label: analisis-malo
+set.seed(2)
+indices <- as.data.frame(matrix(rnorm(29 * 15), nrow = 29))
+names(indices) <- paste0("indice", 1:15)
+
+set.seed(1)
+modelo_colega <- ordistep(rda(peces_hel ~ 1, data = indices),
+                          scope = formula(rda(peces_hel ~ ., data = indices)),
+                          direction = "forward", trace = FALSE)
+modelo_colega$anova
+RsquareAdj(modelo_colega)$adj.r.squared
+```
+
+**Pregunta 6.** Lee con cuidado de dónde salen los "índices". ¿Por qué hay tres significativos? Aplica los dos frenos de la sección 4.3 en el orden correcto y di qué habría concluido la colega. ¿Qué parte de este error puede ocurrir también con índices satelitales reales?
+
+```{r}
+#| label: analisis-corregido
+# Tu versión corregida:
+```
+
+> Respuesta:
+
+# Bitácora de decisiones
+
+| Decisión | Qué elegí | Por qué | Qué pasaría si eligiera otra cosa |
+|---|---|---|---|
+| Variables de cada grupo | | | |
+| Qué hice con las variables colineales | | | |
+| ¿Hice la prueba global antes de seleccionar? | | | |
+| Criterio de parada de la selección | | | |
+| Cómo interpreto la fracción compartida | | | |
+
+# Entrega: propuesta del proyecto (10 %)
+
+Con esta sesión se entrega la propuesta del proyecto final. Máximo dos páginas en Quarto, con:
+
+1. **Pregunta ecológica** en una frase, sin nombrar ningún método.
+2. **Datos.** Qué es una fila, cuántas hay, cuáles son tus tablas **Y** y **X**, quién los tomó y dónde.
+3. **Plan.** Transformación, distancia y método que piensas usar, y por qué responden a tu pregunta.
+4. **Predicción.** Qué esperas encontrar y qué resultado te haría cambiar de opinión.
+5. **Riesgos.** Variables correlacionadas, pocos sitios, muestreo agrupado o datos faltantes.
+
+# Cierre
+
+- La RDA parcial mide lo que un grupo de variables agrega después de descontar otro.
+- La selección hacia adelante necesita dos frenos: prueba global y tope en el R² ajustado del modelo completo.
+- La partición separa lo propio de lo compartido. Lo compartido es información redundante, no interacción, y no se puede probar.
+- Una fracción compartida grande no se arregla con estadística, sino con un muestreo que rompa la correlación: por ejemplo, tramos altos contaminados y tramos bajos limpios.
+
+::: {.callout-note}
+## Para la defensa oral (5 minutos)
+
+Prepárate para mostrar tu diagrama y responder una pregunta como estas: ¿qué sitios agregarías al muestreo para reducir la fracción compartida? ¿Por qué no se puede probar esa fracción? ¿Qué pasaría con tu selección si quitas la primera variable que entró?
+:::
+
+**Próxima sesión (20).** db-RDA y relaciones no lineales: qué hacer cuando la distancia que necesitas no es Euclidiana o cuando las especies prefieren condiciones intermedias.
+
+## Referencias {.unnumbered}
+
+- Blanchet, F. G., Legendre, P. y Borcard, D. (2008). Forward selection of explanatory variables. *Ecology* 89: 2623–2632. <https://doi.org/10.1890/07-0986.1>
+- Borcard, D., Gillet, F. y Legendre, P. (2018). *Numerical Ecology with R*, 2.ª ed. Springer. Cap. 6.
+- Lai, J., Zou, Y., Zhang, J. y Peres-Neto, P. R. (2022). Generalizing hierarchical and variation partitioning in multiple regression and canonical analyses using the rdacca.hp R package. *Methods in Ecology and Evolution* 13: 782–788. <https://doi.org/10.1111/2041-210X.13800>
+- Legendre, P. y Legendre, L. (2012). *Numerical Ecology*, 3.ª ed. Elsevier. Caps. 10 y 11.
+
+```{r}
+#| label: sesion
+#| code-fold: true
+#| code-summary: "Versiones de R y paquetes usadas"
+sessionInfo()
+```
